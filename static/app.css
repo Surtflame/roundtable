@@ -334,6 +334,8 @@ body.is-new .thread { display: flex; flex-direction: column; justify-content: ce
 /* 网页预览：弹窗尽量大；手机上铺满 */
 .dlg.preview { width: min(1200px, 100%); height: min(92dvh, 1400px); max-height: none; }
 .dlg.preview .dlg-b { flex: 1; display: flex; padding: 4px 12px 10px; overflow: hidden; }
+.dlg.preview.doc { width: min(880px, 100%); }
+.dlg.preview.doc .dlg-b { display: block; overflow-y: auto; padding: 4px 24px 12px; }
 .pv-frame { flex: 1; width: 100%; min-height: 0; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
 .dlg-h { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 6px 20px; flex: none; }
 .dlg-h h2 { font-size: 17px; margin: 0; font-weight: 650; }
@@ -488,6 +490,7 @@ body.is-new .thread { display: flex; flex-direction: column; justify-content: ce
   .dlg { max-height: 88dvh; }
   .dlg.preview { height: calc(100dvh - 20px); border-radius: 14px; }
   .dlg.preview .dlg-b { padding: 2px 6px 6px; }
+  .dlg.preview.doc .dlg-b { padding: 2px 14px 10px; }
   .lightbox { align-items: center; }
   #toasts { bottom: 130px; }
 }

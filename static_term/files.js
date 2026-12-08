@@ -212,7 +212,7 @@ function openPage(full, f, head, kind) {
     try {
       const { renderMarkdown } = await mdLib();
       view = h('div', { class: 'md fv-md' });
-      view.innerHTML = renderMarkdown(ed ? ed.ta.value : f.text, { img: localImg(dirOf(full)) });
+      view.innerHTML = renderMarkdown(ed ? ed.ta.value : f.text, { img: localImg(dirOf(full)), code: 'plain' });
       for (const sp of view.querySelectorAll('span.md-img')) {
         if (sp.dataset.src?.startsWith('/api/fs/download?')) sp.replaceWith(h('img', { class: 'md-img-el', src: sp.dataset.src, alt: sp.dataset.alt || '', loading: 'lazy' }));
       }

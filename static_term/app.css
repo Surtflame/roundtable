@@ -86,7 +86,6 @@ textarea.fv-text { height: 62dvh; font-size: 13px; line-height: 1.5; resize: non
 .fv-pane > textarea.fv-text { flex: 1; height: auto; }
 .fv-frame { flex: 1; width: 100%; min-height: 0; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
 .fv-md { flex: 1; overflow: auto; padding: 8px 18px 24px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 15px; }
-.fv-md .code-act { display: none; }              /* 对话里的“预览/下载”按钮，这里用不上 */
 .fv-md-wait { color: var(--muted); padding: 12px; }
 .dlg-msg { white-space: pre-wrap; overflow-wrap: anywhere; }
 

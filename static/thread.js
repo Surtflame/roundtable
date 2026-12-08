@@ -1,7 +1,7 @@
 // 对话正文：用户消息、各阶段、回答卡片，以及流式更新。
 import { S, emit, info, prov, shortName, layoutTabs, EFFORT, findTurn } from './state.js';
 import { h, icon, api, toast, menu, dialog, copyText, fmtTok, fmtDur, fmtCost, fmtSize, fmtTime } from './util.js';
-import { renderMarkdown } from './md.js';
+import { renderMarkdown, codeTitle } from './md.js';
 import { synthInstrItem } from './settings.js';
 import { showTurnRules } from './rules.js';
 
@@ -17,17 +17,7 @@ export function initThread(opt) {
   scroller.addEventListener('scroll', () => { stick = nearBottom(); jump.hidden = stick; }, { passive: true });
   jump.addEventListener('click', () => toBottom());
   root.addEventListener('load', keep, true);
-  root.addEventListener('click', e => {
-    const act = e.target.closest('.code-act');
-    if (act) return codeAction(act);
-    const b = e.target.closest('.copy-code');
-    if (!b) return;
-    const code = b.closest('.code').querySelector('code');
-    copyText(code.textContent).then(ok => {
-      b.textContent = ok ? '已复制' : '复制失败';
-      setTimeout(() => { b.textContent = '复制'; }, 1200);
-    });
-  });
+  root.addEventListener('click', codeClick);
   setInterval(() => {
     const now = Date.now() / 1000;
     for (const el of root.querySelectorAll('.elapsed')) el.textContent = fmtElapsed(now - Number(el.dataset.t0));
@@ -366,7 +356,7 @@ function paintBody(r) {
   const txt = r.text || '';
   const running = r.status === 'running';
   ref.md.classList.toggle('streaming', running && !!txt);
-  if (txt) { ref.md.innerHTML = renderMarkdown(txt); restoreViews(r.id); }
+  if (txt) { ref.md.innerHTML = renderMarkdown(txt); prepCodes(ref.md, running, r.id); }
   else if (running) ref.md.replaceChildren(h('div', { class: 'wait' }, h('i'), h('i'), h('i')));
   else if (r.status === 'skipped') ref.md.replaceChildren(h('p', { class: 'muted', text: '上一步没有可用的内容，这一步跳过了。' }));
   else if ((r.status === 'done' || r.status === 'stopped') && !(r.images || []).length) ref.md.replaceChildren(h('p', { class: 'muted', text: r.status === 'stopped' ? '（还没输出就停止了）' : '（没有输出）' }));
@@ -524,11 +514,16 @@ export function applyTurnState(ev) {
   emit('busy');
 }
 
-// ---------- 代码块：预览 / 下载 ----------
-// 网页（```html）：存一份到服务器，在 /preview/<id> 的沙箱里跑（见 app.py 的 PREVIEW_CSP），弹窗里看或新标签页打开。
-// Markdown、SVG：就地切换成排好版的样子 / 图片。重绘回答（比如状态更新）之后，切过的块保持切过的样子。
+// ---------- 代码块：卡片 / 预览 / 收起 / 下载 ----------
+// 样子由 md.js 定（哪些是卡片、哪些要收起）。这里负责：
+//   卡片的内容——网页：回答写完之后，在沙箱里（见 app.py 的 PREVIEW_CSP）跑一个缩小的“活”缩略图，滚到附近才载入；
+//     文档：排好版的开头；SVG：当图片显示。
+//   “打开”——网页在大弹窗里跑（可以新标签页打开），文档在阅读弹窗里看全文。
+//   “源码”“预览”“展开全部”这几个开关：重绘回答之后保持原样。
 
 const PREVIEW_SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-forms';
+// 缩略图先按一个“桌面宽度”排版再缩小到卡片宽：电脑上 1200，手机上 800（不然字小得看不清）
+const thumbW = el => Math.min(1200, Math.max(800, Math.round(el.clientWidth * 1.5)));
 const EXT = { html: 'html', htm: 'html', xhtml: 'html', markdown: 'md', md: 'md', svg: 'svg', xml: 'xml', python: 'py', py: 'py',
   javascript: 'js', js: 'js', typescript: 'ts', ts: 'ts', jsx: 'jsx', tsx: 'tsx', json: 'json', css: 'css', sql: 'sql', bash: 'sh',
   sh: 'sh', shell: 'sh', zsh: 'sh', powershell: 'ps1', yaml: 'yaml', yml: 'yaml', toml: 'toml', ini: 'ini', csv: 'csv', tsv: 'tsv',
@@ -536,14 +531,11 @@ const EXT = { html: 'html', htm: 'html', xhtml: 'html', markdown: 'md', md: 'md'
   kotlin: 'kt', r: 'r', tex: 'tex', latex: 'tex', dockerfile: 'Dockerfile', makefile: 'Makefile' };
 
 const codeOf = box => box.querySelector(':scope > pre code')?.textContent ?? '';
-const topCodes = md => [...md.querySelectorAll('.code')].filter(b => !b.parentElement.closest('.code-view'));
+const topCodes = md => [...md.querySelectorAll('.code')].filter(b => !b.parentElement.closest('.code-view, .card-body'));
 
 function codeName(box, text) {
-  const kind = box.dataset.kind || '', lang = (box.querySelector(':scope > .code-h > span')?.textContent || '').toLowerCase();
-  let base = '';
-  if (kind === 'html') base = /<title[^>]*>([^<]{1,80})<\/title>/i.exec(text)?.[1] || '';
-  else if (kind === 'markdown') base = /^#{1,3}\s+(.{1,60})$/m.exec(text)?.[1] || '';
-  base = base.replace(/[\\/:*?"<>|\x00-\x1f#*`]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || '代码';
+  const kind = box.dataset.kind || '', lang = (box.dataset.lang || '').toLowerCase();
+  const base = codeTitle(kind, text).replace(/[\\/:*?"<>|\x00-\x1f]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || '代码';
   const ext = kind === 'markdown' ? 'md' : kind || EXT[lang] || 'txt';
   return /^[A-Z]/.test(ext) ? ext : `${base}.${ext}`;
 }
@@ -559,57 +551,147 @@ function saveCode(box) {
   setTimeout(() => URL.revokeObjectURL(url), 60000);
 }
 
+// 同一段网页只存一次（重绘、再点预览都用同一个地址）
+const saved = new Map();
+function savePreview(text) {
+  if (!saved.has(text)) saved.set(text, api('POST', '/api/preview', { html: text }).catch(e => { saved.delete(text); throw e; }));
+  return saved.get(text);
+}
+
+const svgImg = text => h('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(text), alt: 'SVG' });   // <img> 里的 SVG 不跑脚本
+
+// 缩略图：滚到附近才载入；卡片宽度变了跟着缩放
+let thumbIO = null, thumbRO = null;
+function fitThumb(el) {
+  const fr = el.querySelector('iframe');
+  if (!fr || !el.clientWidth) return;
+  const w = thumbW(el), k = el.clientWidth / w;
+  Object.assign(fr.style, { width: w + 'px', height: Math.ceil(el.clientHeight / k) + 'px', transform: `scale(${k})` });
+}
+async function loadThumb(el) {
+  let p;
+  try { p = await savePreview(codeOf(el.closest('.code'))); } catch (e) { el.replaceChildren(h('div', { class: 'pv-thumb-wait', text: '缩略图没出来：' + e.message })); return; }
+  // 只给 allow-scripts：缩略图里的页面不能弹窗、不能开新窗口；inert：抢不走键盘焦点
+  el.prepend(h('iframe', { src: p.url, sandbox: 'allow-scripts', tabindex: '-1', 'aria-hidden': 'true', referrerpolicy: 'no-referrer', title: '网页缩略图' }));
+  fitThumb(el);
+  (thumbRO ||= new ResizeObserver(es => es.forEach(e => fitThumb(e.target)))).observe(el);
+}
+
+function fillCard(box, running) {
+  const body = box.querySelector(':scope > .card-body');
+  if (!body || body.dataset.done) return;
+  const kind = box.dataset.kind, text = codeOf(box), open = () => openCode(box);
+  if (kind === 'svg') { body.dataset.done = '1'; return body.replaceChildren(h('div', { class: 'card-svg' }, svgImg(text))); }
+  if (kind === 'markdown') {
+    const peek = h('div', { class: 'md doc-peek' });
+    peek.innerHTML = renderMarkdown(text.slice(0, 6000));
+    return body.replaceChildren(peek, h('button', { class: 'card-hit', type: 'button', title: '打开看全文', 'aria-label': '打开看全文', onclick: open }));
+  }
+  if (running) return body.replaceChildren(h('div', { class: 'pv-thumb-wait', text: `网页生成中…已写 ${box.dataset.lines} 行` }));
+  body.dataset.done = '1';
+  const thumb = h('div', { class: 'pv-thumb', inert: '' });
+  body.replaceChildren(thumb, h('button', { class: 'card-hit', type: 'button', title: '打开网页', 'aria-label': '打开网页', onclick: open }));
+  (thumbIO ||= new IntersectionObserver(es => es.forEach(e => {
+    if (e.isIntersecting) { thumbIO.unobserve(e.target); loadThumb(e.target); }
+  }), { rootMargin: '400px' })).observe(thumb);
+}
+
+// 开关：card 的“源码”、短 Markdown/SVG 的“预览”、长代码的“展开全部”
+function setSrc(box, on) {
+  box.classList.toggle('src', on);
+  const b = box.querySelector(':scope > .code-h [data-act="src"]');
+  if (b) { b.textContent = on ? '收起源码' : '源码'; b.classList.toggle('on', on); }
+}
+function setOpen(box, on) {
+  box.classList.toggle('open', on);
+  const b = box.querySelector(':scope > .code-more');
+  if (b) b.textContent = on ? '收起' : `展开全部 · 共 ${box.dataset.lines} 行`;
+}
 function setView(box, on) {
-  const pre = box.querySelector(':scope > pre'), btn = box.querySelector(':scope > .code-h [data-act="view"]');
+  const pre = box.querySelector(':scope > pre'), b = box.querySelector(':scope > .code-h [data-act="view"]');
   let view = box.querySelector(':scope > .code-view');
   if (on && !view) {
     const text = codeOf(box);
-    if (box.dataset.kind === 'svg') {
-      // 当图片显示：<img> 里的 SVG 不跑脚本、不加载外部资源
-      view = h('div', { class: 'code-view svg' }, h('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(text), alt: 'SVG' }));
-    } else {
-      view = h('div', { class: 'code-view md' });
-      view.innerHTML = renderMarkdown(text);
-    }
-    box.append(view);
+    if (box.dataset.kind === 'svg') view = h('div', { class: 'code-view svg' }, svgImg(text));
+    else { view = h('div', { class: 'code-view md' }); view.innerHTML = renderMarkdown(text); prepCodes(view, false); }
+    pre.after(view);
   }
   if (view) view.hidden = !on;
   if (pre) pre.hidden = on;
-  if (btn) { btn.textContent = on ? '源码' : '预览'; btn.classList.toggle('on', on); }
+  box.classList.toggle('viewing', on);
+  if (b) { b.textContent = on ? '源码' : '预览'; b.classList.toggle('on', on); }
+}
+const SWITCH = { src: setSrc, more: setOpen, view: setView };
+const isOn = (box, act) => act === 'src' ? box.classList.contains('src') : act === 'more' ? box.classList.contains('open') : box.classList.contains('viewing');
+
+// 重绘之后：填卡片，恢复开关（按代码块在回答里的顺序记）
+function prepCodes(root, running, rid) {
+  const st = rid && S.ui.get(rid)?.codeSw;
+  topCodes(root).forEach((box, i) => {
+    fillCard(box, running);
+    for (const act of st?.get(i) || []) SWITCH[act](box, true);
+  });
 }
 
-function restoreViews(rid) {
-  const on = S.ui.get(rid)?.codeViews, ref = refs.get(rid);
-  if (!on?.size || !ref) return;
-  topCodes(ref.md).forEach((b, i) => { if (on.has(i)) setView(b, true); });
-}
-
-async function previewHtml(box) {
-  const text = codeOf(box);
+async function openCode(box) {
+  const text = codeOf(box), title = codeTitle(box.dataset.kind, text);
+  if (box.dataset.kind === 'markdown') {
+    const body = h('div', { class: 'md doc-read' });
+    body.innerHTML = renderMarkdown(text);
+    prepCodes(body, false);
+    body.addEventListener('click', codeClick);
+    const copy = async () => {
+      const bars = [...body.querySelectorAll('.code-h, .code-more')];
+      bars.forEach(x => { x.style.display = 'none'; });
+      const ok = await copyText(body.innerText);
+      bars.forEach(x => { x.style.display = ''; });
+      toast(ok ? '已复制正文' : '复制失败', ok ? '' : 'err');
+      return false;
+    };
+    return dialog(title || '文档', body, { cls: 'preview doc', buttons: [
+      { text: '复制正文', fn: copy },
+      { text: '下载 .md', fn: () => { saveCode(box); return false; } },
+      { text: '关闭', kind: 'primary' },
+    ] });
+  }
   let p;
-  try { p = await api('POST', '/api/preview', { html: text }); } catch (e) { return toast(e.message, 'err'); }
-  const title = codeName(box, text).replace(/\.html$/, '');
+  try { p = await savePreview(text); } catch (e) { return toast(e.message, 'err'); }
   const frame = h('iframe', { class: 'pv-frame', src: p.url, sandbox: PREVIEW_SANDBOX, allow: 'clipboard-write',
     referrerpolicy: 'no-referrer', title: '网页预览' });
-  dialog(title === '代码' ? '网页预览' : title, frame, { cls: 'preview', buttons: [
+  dialog(title || '网页预览', frame, { cls: 'preview', buttons: [
     { text: '新标签页打开', fn: () => { window.open(p.url, '_blank', 'noopener'); return false; } },
     { text: '下载', fn: () => { saveCode(box); return false; } },
     { text: '关闭', kind: 'primary' },
   ] });
 }
 
-function codeAction(btn) {
-  const box = btn.closest('.code');
+// 代码块上的按钮（对话正文和文档阅读弹窗共用）
+function codeClick(e) {
+  const b = e.target.closest('.code-act, .copy-code');
+  if (!b) return;
+  const box = b.closest('.code');
   if (!box) return;
-  if (btn.dataset.act === 'save') return saveCode(box);
-  if (box.dataset.kind === 'html') return previewHtml(box);
-  const view = box.querySelector(':scope > .code-view');
-  const on = !view || view.hidden;
-  setView(box, on);
+  if (b.classList.contains('copy-code')) {
+    copyText(codeOf(box)).then(ok => {
+      b.textContent = ok ? '已复制' : '复制失败';
+      setTimeout(() => { b.textContent = '复制'; }, 1200);
+    });
+    return;
+  }
+  const act = b.dataset.act;
+  if (act === 'save') return saveCode(box);
+  if (act === 'open') return openCode(box);
+  if (act === 'view' && box.dataset.kind === 'html') return openCode(box);     // 不是整页的网页片段：也在沙箱里看
+  if (!SWITCH[act]) return;
+  const on = !isOn(box, act);
+  SWITCH[act](box, on);
+  if (act === 'more' && !on) box.scrollIntoView({ block: 'nearest' });
   const card = box.closest('[data-rid]'), ref = card && refs.get(card.dataset.rid);
-  if (ref && !box.parentElement.closest('.code-view')) {
-    const set = (uiOf(card.dataset.rid).codeViews ||= new Set()), i = topCodes(ref.md).indexOf(box);
-    if (on) set.add(i); else set.delete(i);
+  if (ref && ref.md.contains(box) && !box.parentElement.closest('.code-view, .card-body')) {
+    const sw = (uiOf(card.dataset.rid).codeSw ||= new Map()), i = topCodes(ref.md).indexOf(box);
+    const set = sw.get(i) || new Set();
+    if (on) set.add(act); else set.delete(act);
+    sw.set(i, set);
   }
 }
 

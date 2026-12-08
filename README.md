@@ -18,7 +18,7 @@
   - **OpenRouter**——按量付费，几百个模型
 - **附件**：图片、PDF（含扫描版）、Word / Excel / PowerPoint、文本和代码文件。
 - **联网搜索**、**画图**（支持的模型）、思考过程和搜索记录可展开查看。
-- **代码块能看效果**：模型写的整页网页点“预览”就在沙箱里跑起来（也能新标签页打开），Markdown 和 SVG 就地切换成排版后的样子；每个代码块都能直接下载成文件。
+- **代码块能看效果**：模型写的整页网页直接显示成缩略图，点开在沙箱里跑（也能新标签页打开）；长的 Markdown 文档显示成排好版的卡片，点开看全文；SVG 直接显示成图。代码默认藏起来，长代码只露出开头。每个代码块都能直接下载成文件。
 - **外部工具（MCP）**：在网页上接入远程 MCP 服务器，接一次对所有模型生效；支持固定令牌和 OAuth。默认一个都不接，接之前请读 [docs/mcp.md](docs/mcp.md) 里的风险说明。
 - **规则模板**：把你希望模型遵守的要求写成几份存起来，提问时勾上哪份带哪份，对这一轮的所有模型都生效。见 [docs/rules.md](docs/rules.md)。
 - **生成在服务器上进行**：关掉浏览器、手机锁屏都不影响，回来接着看。
@@ -110,7 +110,7 @@ systemd、HTTPS、反向代理、备份、升级：[docs/deploy.md](docs/deploy.
 
 - Backends: **Claude Code** (`claude -p`), **Codex CLI** (`codex exec`), Tencent's **CodeBuddy Code** (`codebuddy -p`) and **OpenRouter**. Use whichever you have; the CLIs are the unmodified official binaries, run as subprocesses under your own login.
 - Attachments (images, PDF, Office documents, text/code), web search, image output, visible reasoning/search traces.
-- Code blocks: preview HTML pages in a sandboxed frame (or a new tab), render Markdown/SVG in place, download any block as a file.
+- Code blocks: full HTML pages show as live thumbnails (sandboxed) that open full-size or in a new tab; long Markdown documents show as rendered cards; SVG renders as an image; long code collapses; any block downloads as a file.
 - Runs continue on the server when you close the tab.
 - One Python process and one SQLite file. No build step, no CDN.
 - Three auth modes: `none` (loopback only), `google` (OIDC with an e-mail allowlist) and `password` (single password with lockout).

@@ -43,7 +43,22 @@ export function codeKind(lang, text) {
   return '';
 }
 
-md.renderer.rules.fence = (tokens, idx) => {
+// 代码块的样子（对话里）：
+//   整页网页、长 Markdown 文档、SVG 是“卡片”：默认不露代码，显示效果（网页缩略图、文档开头、图片，由 thread.js 填进 .card-body），
+//     点“打开”看全文，“源码”才展开代码；
+//   别的代码超过 LONG 行就收起，只露出开头，底下一个“展开全部”；
+//   env.code === 'plain'（终端里看 .md 文件）：只有语言名和“复制”，代码全显示。
+const LONG = 18;
+const btn = (act, text) => `<button type="button" class="code-act" data-act="${act}">${text}</button>`;
+const COPY = '<button type="button" class="copy-code">复制</button>';
+
+export function codeTitle(kind, text) {
+  if (kind === 'html') return (/<title[^>]*>([^<]{1,80})<\/title>/i.exec(text)?.[1] || '').trim();
+  if (kind === 'markdown') return (/^#{1,3}\s+(.{1,60})$/m.exec(text)?.[1] || '').replace(/[*_`#]/g, '').trim();
+  return '';
+}
+
+md.renderer.rules.fence = (tokens, idx, opts, env) => {
   const t = tokens[idx];
   const lang = (t.info || '').trim().split(/\s+/)[0] || '';
   let body;
@@ -52,11 +67,21 @@ md.renderer.rules.fence = (tokens, idx) => {
       ? window.hljs.highlight(t.content, { language: lang, ignoreIllegals: true }).value
       : esc(t.content);
   } catch { body = esc(t.content); }
+  const pre = `<pre><code class="hljs">${body}</code></pre>`;
+  if (env?.code === 'plain') return `<div class="code"><div class="code-h"><span>${esc(lang || 'text')}</span>${COPY}</div>${pre}</div>`;
   const kind = codeKind(lang, t.content);
-  return `<div class="code"${kind ? ` data-kind="${kind}"` : ''}><div class="code-h"><span>${esc(lang || 'text')}</span><span class="code-acts">` +
-    (kind ? `<button type="button" class="code-act" data-act="view">预览</button>` : '') +
-    `<button type="button" class="code-act" data-act="save">下载</button>` +
-    `<button type="button" class="copy-code">复制</button></span></div><pre><code class="hljs">${body}</code></pre></div>`;
+  const lines = t.content.replace(/\n$/, '').split('\n').length;
+  const page = kind === 'html' && (/<!doctype|<(html|head|body)[\s>]/i.test(t.content) || lines >= 15);
+  const doc = kind === 'markdown' && (lines >= 12 || t.content.length >= 800);
+  const card = page || doc || kind === 'svg';
+  const long = lines > LONG;
+  const title = codeTitle(kind, t.content);
+  const label = page ? '网页' : doc ? '文档' : kind === 'svg' ? 'SVG 图' : lang || 'text';
+  const acts = (page || doc ? btn('open', '打开') : '') + (card ? btn('src', '源码') : kind ? btn('view', '预览') : '') + btn('save', '下载') + COPY;
+  return `<div class="code${card ? ' card' : ''}${long ? ' long' : ''}"${kind ? ` data-kind="${kind}"` : ''} data-lang="${esc(lang)}" data-lines="${lines}">` +
+    `<div class="code-h"><span class="code-l">${esc(label)}${title && card ? `<b>${esc(title)}</b>` : ''}</span><span class="code-acts">${acts}</span></div>` +
+    (card ? '<div class="card-body"></div>' : '') + pre +
+    (long ? `<button type="button" class="code-act code-more" data-act="more">展开全部 · 共 ${lines} 行</button>` : '') + '</div>';
 };
 md.renderer.rules.code_block = (tokens, idx) =>
   `<div class="code"><pre><code class="hljs">${esc(tokens[idx].content)}</code></pre></div>`;
@@ -86,9 +111,10 @@ const PURIFY = {
 };
 
 // opts.img(src) → 这张图该从哪儿取（只该返回本站自己的地址），不认得就返回空、照常显示成链接
+// opts.code = 'plain'：代码块只带“复制”，不做卡片和收起（用在没有 thread.js 的地方）
 export function renderMarkdown(src, opts = {}) {
   let html;
-  try { html = md.render(src || '', { img: opts.img }); } catch (e) { html = `<pre>${esc(src || '')}</pre>`; }
+  try { html = md.render(src || '', { img: opts.img, code: opts.code }); } catch (e) { html = `<pre>${esc(src || '')}</pre>`; }
   return window.DOMPurify.sanitize(html, PURIFY);
 }
 
