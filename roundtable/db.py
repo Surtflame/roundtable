@@ -47,7 +47,9 @@ CREATE TABLE IF NOT EXISTS responses(
   created_at REAL NOT NULL,
   started_at REAL,
   finished_at REAL,
-  instr TEXT NOT NULL DEFAULT ''     -- 综合稿：生成时用户另外提的要求（没有就是空）
+  instr TEXT NOT NULL DEFAULT '',    -- 综合稿：生成时用户另外提的要求（没有就是空）
+  outputs TEXT NOT NULL DEFAULT '[]', -- 代码沙箱的产出文件清单（见 sandbox.py）
+  out_token TEXT NOT NULL DEFAULT '' -- 取产出文件用的随机令牌：/out/<令牌>/<文件名>（沙箱里的网页取图片时带不了登录）
 );
 CREATE INDEX IF NOT EXISTS responses_turn ON responses(turn_id, round, pos);
 CREATE INDEX IF NOT EXISTS responses_conv ON responses(conv_id);
@@ -134,6 +136,10 @@ def _migrate(c: sqlite3.Connection) -> None:
     cols = {r["name"] for r in c.execute("PRAGMA table_info(responses)")}
     if "instr" not in cols:
         c.execute("ALTER TABLE responses ADD COLUMN instr TEXT NOT NULL DEFAULT ''")
+    if "outputs" not in cols:
+        c.execute("ALTER TABLE responses ADD COLUMN outputs TEXT NOT NULL DEFAULT '[]'")
+    if "out_token" not in cols:
+        c.execute("ALTER TABLE responses ADD COLUMN out_token TEXT NOT NULL DEFAULT ''")
 
 
 def new_id() -> str:
@@ -171,7 +177,7 @@ def set_setting(key: str, value) -> None:
       (key, json.dumps(value, ensure_ascii=False)))
 
 
-JSON_COLS = {"config", "attachments", "activity", "images", "usage", "meta"}
+JSON_COLS = {"config", "attachments", "activity", "images", "usage", "meta", "outputs"}
 
 
 def row(r: sqlite3.Row | None) -> dict | None:

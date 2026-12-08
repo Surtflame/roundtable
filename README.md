@@ -18,6 +18,8 @@
   - **OpenRouter**——按量付费，几百个模型
 - **附件**：图片、PDF（含扫描版）、Word / Excel / PowerPoint、文本和代码文件。
 - **联网搜索**、**画图**（支持的模型）、思考过程和搜索记录可展开查看。
+- **代码沙箱（可选）**：提问时勾上「沙箱」，模型可以在隔离的目录里跑 Python、写文件，画出来的图、做好的网页和文档直接显示在回答下面，可以下载；附件也能交给代码处理。模型本身的权限不变，代码由圆桌放进 bubblewrap 里跑，默认不联网。见 [docs/sandbox.md](docs/sandbox.md)。
+- **网上的图片**：回答里引用的网上图片由服务器代取后显示（浏览器不直接连对方网站），可以关掉。
 - **代码块能看效果**：模型写的整页网页直接显示成缩略图，点开在沙箱里跑（也能新标签页打开）；长的 Markdown 文档显示成排好版的卡片，点开看全文；SVG 直接显示成图。代码默认藏起来，长代码只露出开头。每个代码块都能直接下载成文件。
 - **外部工具（MCP）**：在网页上接入远程 MCP 服务器，接一次对所有模型生效；支持固定令牌和 OAuth。默认一个都不接，接之前请读 [docs/mcp.md](docs/mcp.md) 里的风险说明。
 - **规则模板**：把你希望模型遵守的要求写成几份存起来，提问时勾上哪份带哪份，对这一轮的所有模型都生效。见 [docs/rules.md](docs/rules.md)。
@@ -76,7 +78,7 @@ systemd、HTTPS、反向代理、备份、升级：[docs/deploy.md](docs/deploy.
 ## 安全上做了什么
 
 - 每个请求都在应用最外层检查登录，包括静态文件和推送流；对话这边不用 WebSocket。
-- 聊天里的模型只能说话、联网搜索、画图：命令执行、文件读写、插件、你机器上给命令行工具配的 MCP 都关掉了；Codex 在 Linux 上还多套一层 bubblewrap 沙箱。隔离做不到的后端会被直接停用，而不是带着缺口跑。
+- 聊天里的模型只能说话、联网搜索、画图（以及你打开了的代码沙箱，见 [docs/sandbox.md](docs/sandbox.md)）：命令执行、文件读写、插件、你机器上给命令行工具配的 MCP 都关掉了；Codex 在 Linux 上还多套一层 bubblewrap 沙箱。隔离做不到的后端会被直接停用，而不是带着缺口跑。
 - 唯一的例外是你自己在网页上接进来、并且逐个勾选过的 MCP 工具。令牌留在圆桌这边，不交给模型。这一块的风险由你自己把握，见 [docs/mcp.md](docs/mcp.md)。
 - 跨站请求防护、严格的内容安全策略、模型输出清洗后才渲染。预览模型写的网页时，网页放在沙箱里（浏览器眼里它不属于圆桌的来源），碰不到你的登录和数据。
 
@@ -110,6 +112,7 @@ systemd、HTTPS、反向代理、备份、升级：[docs/deploy.md](docs/deploy.
 
 - Backends: **Claude Code** (`claude -p`), **Codex CLI** (`codex exec`), Tencent's **CodeBuddy Code** (`codebuddy -p`) and **OpenRouter**. Use whichever you have; the CLIs are the unmodified official binaries, run as subprocesses under your own login.
 - Attachments (images, PDF, Office documents, text/code), web search, image output, visible reasoning/search traces.
+- Optional code sandbox: tick "沙箱" and the models can run Python and write files in a per-answer directory (bubblewrap, no network by default); charts, pages and documents show up under the answer.
 - Code blocks: full HTML pages show as live thumbnails (sandboxed) that open full-size or in a new tab; long Markdown documents show as rendered cards; SVG renders as an image; long code collapses; any block downloads as a file.
 - Runs continue on the server when you close the tab.
 - One Python process and one SQLite file. No build step, no CDN.

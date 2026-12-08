@@ -228,6 +228,79 @@ def view_info(path: str) -> tuple[str, str]:
         return path, "text/html"
 
 
+# ---------- 网页文件的预览链接 ----------
+# 预览里的网页在沙箱里跑（opaque origin），它去取同目录的图片、样式、脚本时浏览器不带 Cookie，
+# 所以给一个短期的随机令牌：/fsv/<令牌>/<相对路径>，只能读这个网页所在目录（及子目录）里的网页资源类文件。
+# 网页直接放在家目录、根目录、/tmp 这类大目录里时，令牌只管这一个文件（同目录的资源就拿不到了）。
+
+VIEW_TTL = 2 * 3600
+VIEW_EXT = {".html", ".htm", ".xhtml", ".css", ".js", ".mjs", ".json", ".map", ".svg", ".png", ".jpg", ".jpeg", ".gif",
+            ".webp", ".avif", ".bmp", ".ico", ".woff", ".woff2", ".ttf", ".otf", ".mp3", ".mp4", ".webm", ".ogg", ".wav",
+            ".csv", ".tsv", ".txt", ".md", ".xml", ".wasm", ".glb", ".gltf"}
+VIEW_TYPES = {".js": "text/javascript", ".mjs": "text/javascript", ".css": "text/css", ".json": "application/json",
+              ".map": "application/json", ".svg": "image/svg+xml", ".woff2": "font/woff2", ".woff": "font/woff",
+              ".wasm": "application/wasm", ".md": "text/markdown", ".csv": "text/csv"}
+_views: dict[str, dict] = {}
+
+
+def _broad(d: str) -> bool:
+    d = d.rstrip("/") or "/"
+    return d in {"/", config.HOME.rstrip("/"), "/tmp", "/var/tmp", "/root", "/home", "/opt", "/srv", "/mnt", "/media",
+                 "/etc", "/var", "/usr", "/run", "/dev", "/proc", "/sys", "/boot"}
+
+
+def view_token(path: str) -> dict:
+    """给一个网页文件发预览令牌 → {url, scope}。"""
+    import secrets
+    import time
+    import urllib.parse
+    p, _ = view_info(path)
+    real = os.path.realpath(p)
+    d = os.path.dirname(real)
+    now = time.time()
+    for k in [k for k, v in _views.items() if v["exp"] < now]:
+        _views.pop(k, None)
+    if len(_views) > 2000:
+        _views.clear()
+    tok = secrets.token_urlsafe(24)
+    single = _broad(d)
+    _views[tok] = {"root": d, "only": os.path.basename(real) if single else None, "exp": now + VIEW_TTL}
+    return {"url": f"/fsv/{tok}/" + urllib.parse.quote(os.path.basename(real)), "scope": "file" if single else "dir"}
+
+
+def view_file(tok: str, rel: str) -> tuple[str, str] | None:
+    """令牌 + 相对路径 → (真实路径, Content-Type)；不在范围里就 None。"""
+    import time
+    v = _views.get(tok)
+    if not v or v["exp"] < time.time():
+        return None
+    parts = rel.split("/")
+    if not rel or len(rel) > 2000 or any(x in ("", ".", "..") or x.startswith(".") for x in parts):
+        return None
+    if v["only"] and rel != v["only"]:
+        return None
+    ext = os.path.splitext(rel)[1].lower()
+    if ext not in VIEW_EXT:
+        return None
+    full = os.path.join(v["root"], *parts)
+    real = os.path.realpath(full)
+    if not _under_dir(real, v["root"]) or not os.path.isfile(real) or not os.access(real, os.R_OK):
+        return None
+    if os.path.getsize(real) > MAX_VIEW:
+        return None
+    if ext in PAGE_TYPES:
+        return view_info(real)
+    import mimetypes
+    ctype = VIEW_TYPES.get(ext) or mimetypes.guess_type(real)[0] or "application/octet-stream"
+    if ctype.startswith("text/") or ctype == "application/json":
+        ctype += "; charset=utf-8"
+    return real, ctype
+
+
+def _under_dir(path: str, root: str) -> bool:
+    return path.startswith(root.rstrip("/") + "/")
+
+
 def roots() -> list[dict]:
     """文件面板顶上的快捷入口。"""
     cand = [("家目录", config.HOME)]

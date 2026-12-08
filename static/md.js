@@ -97,7 +97,7 @@ md.renderer.rules.image = (tokens, idx, opts, env) => {
   const alt = tokens[idx].content || '图片';
   // 调用方给了 env.img（比如终端里看本机的 .md）：它认得的地址先放个占位，净化之后由调用方换成真的 <img>
   const own = env?.img?.(src);
-  if (own) return `<span class="md-img" data-src="${esc(own)}" data-alt="${esc(alt)}"></span>`;
+  if (own) return `<span class="md-img" data-src="${esc(own)}" data-alt="${esc(alt)}" data-orig="${esc(src)}"></span>`;
   if (!/^https?:\/\//i.test(src)) return `<span class="img-stub">[${esc(alt)}]</span>`;
   return `<a class="img-link" href="${esc(src)}" target="_blank" rel="noopener noreferrer nofollow">🖼 ${esc(alt)}</a>`;
 };

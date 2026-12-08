@@ -65,3 +65,20 @@
 .card-svg img { max-width: 100%; max-height: 360px; }
 .doc-read { font-size: 15.5px; padding: 4px 4px 28px; }
 @media (max-width: 720px) { .pv-thumb { height: 210px; } .doc-peek { max-height: 200px; padding: 10px 14px; } }
+
+/* 代码沙箱的产出（回答下面） */
+.outs { margin-top: 14px; border-top: 1px dashed var(--border); padding-top: 10px; }
+.outs-h { display: flex; align-items: center; gap: 6px; font-size: 12.5px; color: var(--muted); margin-bottom: 8px; }
+.outs-h .ic svg { width: 15px; height: 15px; }
+.outs-imgs { margin-bottom: 8px; }
+.outs-imgs .gen-img { position: relative; }
+.out-cap { position: absolute; left: 0; right: 0; bottom: 0; padding: 2px 8px; font-size: 11.5px; color: #fff; background: linear-gradient(transparent, rgba(0, 0, 0, .55)); text-align: left; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.out-card { margin: 8px 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--code-bg); font-size: 15px; }
+.out-card .code-h { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); }
+.out-files { display: flex; flex-wrap: wrap; gap: 6px; }
+.out-file { display: inline-flex; align-items: center; gap: 6px; padding: 5px 10px; border: 1px solid var(--border); border-radius: 8px; font-size: 13px; color: var(--text); text-decoration: none; background: var(--surface); max-width: 100%; }
+.out-file:hover { border-color: var(--border-strong); }
+.out-file .ic svg { width: 14px; height: 14px; }
+.out-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.out-size { color: var(--faint); font-size: 12px; flex: none; }
+.md-img-el { cursor: zoom-in; }

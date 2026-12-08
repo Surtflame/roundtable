@@ -61,7 +61,7 @@ function hero() {
 
 function fileChip(f) {
   if (f.kind === 'image') {
-    return h('button', { class: 'thumb', type: 'button', title: f.name, onclick: () => lightbox(f) },
+    return h('button', { class: 'thumb', type: 'button', title: f.name, onclick: () => lightboxFile(f) },
       h('img', { src: `/api/files/${f.id}`, alt: f.name, loading: 'lazy' }));
   }
   const sub = f.kind === 'pdf' ? `PDF${f.pages ? ` · ${f.pages} 页` : ''}${f.scanned ? ' · 扫描件' : ''}`
@@ -248,7 +248,7 @@ function respEl(t, r, plain) {
   const el = h('article', { class: `resp ${plain ? 'plain' : 'card'}`, data: { rid: r.id, prov: prov(r.model) } });
   const ref = {
     el, status: h('span', { class: 'resp-st' }), think: h('div', { class: 'fold think' }), acts: h('div', { class: 'fold acts' }),
-    md: h('div', { class: 'md' }), imgs: h('div', { class: 'imgs' }), err: h('div', { class: 'resp-err' }),
+    md: h('div', { class: 'md' }), imgs: h('div', { class: 'imgs' }), outs: h('div', { class: 'outs', hidden: true }), err: h('div', { class: 'resp-err' }),
     foot: h('footer', { class: 'resp-f' }),
   };
   el.append(...[h('header', { class: 'resp-h' }, h('span', { class: 'dot' }),
@@ -256,9 +256,9 @@ function respEl(t, r, plain) {
     r.effort ? h('span', { class: 'badge', text: '思考 ' + (EFFORT[r.effort] || r.effort) }) : null, ref.status),
   r.stage === 'synth' && r.instr ? h('button', { class: 'resp-instr', type: 'button', title: '这份综合稿是按这条要求写的（点一下展开 / 收起）',
     onclick: e => e.currentTarget.classList.toggle('open') }, h('span', { class: 'k', text: '要求' }), h('span', { class: 'v', text: r.instr })) : null,
-  ref.think, ref.acts, ref.md, ref.imgs, ref.err, ref.foot].filter(Boolean));   // append(null) 会写出 “null” 四个字
+  ref.think, ref.acts, ref.md, ref.imgs, ref.outs, ref.err, ref.foot].filter(Boolean));   // append(null) 会写出 “null” 四个字
   refs.set(r.id, ref);
-  paintStatus(r); paintThink(r); paintActs(r); paintBody(r); paintImgs(r); paintFoot(t, r);
+  paintStatus(r); paintThink(r); paintActs(r); paintBody(r); paintImgs(r); paintOuts(r); paintFoot(t, r);
   return el;
 }
 
@@ -356,7 +356,8 @@ function paintBody(r) {
   const txt = r.text || '';
   const running = r.status === 'running';
   ref.md.classList.toggle('streaming', running && !!txt);
-  if (txt) { ref.md.innerHTML = renderMarkdown(txt); prepCodes(ref.md, running, r.id); }
+  ref.r = r;
+  if (txt) { ref.md.innerHTML = renderMarkdown(txt, { img: imgFor(r) }); fixImgs(ref.md); fixLinks(ref.md, r); prepCodes(ref.md, running, r.id); }
   else if (running) ref.md.replaceChildren(h('div', { class: 'wait' }, h('i'), h('i'), h('i')));
   else if (r.status === 'skipped') ref.md.replaceChildren(h('p', { class: 'muted', text: '上一步没有可用的内容，这一步跳过了。' }));
   else if ((r.status === 'done' || r.status === 'stopped') && !(r.images || []).length) ref.md.replaceChildren(h('p', { class: 'muted', text: r.status === 'stopped' ? '（还没输出就停止了）' : '（没有输出）' }));
@@ -368,7 +369,7 @@ function paintImgs(r) {
   if (!ref) return;
   const imgs = r.images || [];
   ref.imgs.hidden = !imgs.length;
-  ref.imgs.replaceChildren(...imgs.map(f => h('button', { class: 'gen-img', type: 'button', title: '点击放大', onclick: () => lightbox(f) },
+  ref.imgs.replaceChildren(...imgs.map(f => h('button', { class: 'gen-img', type: 'button', title: '点击放大', onclick: () => lightboxFile(f) },
     h('img', { src: `/api/files/${f.id}`, alt: f.name, loading: 'lazy', width: f.w || null, height: f.h || null }))));
 }
 
@@ -569,8 +570,8 @@ function fitThumb(el) {
   Object.assign(fr.style, { width: w + 'px', height: Math.ceil(el.clientHeight / k) + 'px', transform: `scale(${k})` });
 }
 async function loadThumb(el) {
-  let p;
-  try { p = await savePreview(codeOf(el.closest('.code'))); } catch (e) { el.replaceChildren(h('div', { class: 'pv-thumb-wait', text: '缩略图没出来：' + e.message })); return; }
+  let p = el.dataset.url ? { url: el.dataset.url } : null;     // 沙箱产出的网页：直接用它的地址
+  if (!p) try { p = await savePreview(codeOf(el.closest('.code'))); } catch (e) { el.replaceChildren(h('div', { class: 'pv-thumb-wait', text: '缩略图没出来：' + e.message })); return; }
   // 只给 allow-scripts：缩略图里的页面不能弹窗、不能开新窗口；inert：抢不走键盘焦点
   el.prepend(h('iframe', { src: p.url, sandbox: 'allow-scripts', tabindex: '-1', 'aria-hidden': 'true', referrerpolicy: 'no-referrer', title: '网页缩略图' }));
   fitThumb(el);
@@ -582,18 +583,25 @@ function fillCard(box, running) {
   if (!body || body.dataset.done) return;
   const kind = box.dataset.kind, text = codeOf(box), open = () => openCode(box);
   if (kind === 'svg') { body.dataset.done = '1'; return body.replaceChildren(h('div', { class: 'card-svg' }, svgImg(text))); }
-  if (kind === 'markdown') {
-    const peek = h('div', { class: 'md doc-peek' });
-    peek.innerHTML = renderMarkdown(text.slice(0, 6000));
-    return body.replaceChildren(peek, h('button', { class: 'card-hit', type: 'button', title: '打开看全文', 'aria-label': '打开看全文', onclick: open }));
-  }
+  if (kind === 'markdown') return body.replaceChildren(docPeek(text, optsFor(box)), hit('打开看全文', open));
   if (running) return body.replaceChildren(h('div', { class: 'pv-thumb-wait', text: `网页生成中…已写 ${box.dataset.lines} 行` }));
   body.dataset.done = '1';
-  const thumb = h('div', { class: 'pv-thumb', inert: '' });
-  body.replaceChildren(thumb, h('button', { class: 'card-hit', type: 'button', title: '打开网页', 'aria-label': '打开网页', onclick: open }));
+  body.replaceChildren(thumbEl(), hit('打开网页', open));
+}
+
+const hit = (title, fn) => h('button', { class: 'card-hit', type: 'button', title, 'aria-label': title, onclick: fn });
+function thumbEl(url) {
+  const el = h('div', { class: 'pv-thumb', inert: '', data: url ? { url } : null });
   (thumbIO ||= new IntersectionObserver(es => es.forEach(e => {
     if (e.isIntersecting) { thumbIO.unobserve(e.target); loadThumb(e.target); }
-  }), { rootMargin: '400px' })).observe(thumb);
+  }), { rootMargin: '400px' })).observe(el);
+  return el;
+}
+function docPeek(text, opts) {
+  const peek = h('div', { class: 'md doc-peek' });
+  peek.innerHTML = renderMarkdown(text.slice(0, 6000), opts);
+  fixImgs(peek);
+  return peek;
 }
 
 // 开关：card 的“源码”、短 Markdown/SVG 的“预览”、长代码的“展开全部”
@@ -613,7 +621,7 @@ function setView(box, on) {
   if (on && !view) {
     const text = codeOf(box);
     if (box.dataset.kind === 'svg') view = h('div', { class: 'code-view svg' }, svgImg(text));
-    else { view = h('div', { class: 'code-view md' }); view.innerHTML = renderMarkdown(text); prepCodes(view, false); }
+    else { view = h('div', { class: 'code-view md' }); view.innerHTML = renderMarkdown(text, optsFor(box)); fixImgs(view); prepCodes(view, false); }
     pre.after(view);
   }
   if (view) view.hidden = !on;
@@ -635,34 +643,169 @@ function prepCodes(root, running, rid) {
 
 async function openCode(box) {
   const text = codeOf(box), title = codeTitle(box.dataset.kind, text);
-  if (box.dataset.kind === 'markdown') {
-    const body = h('div', { class: 'md doc-read' });
-    body.innerHTML = renderMarkdown(text);
-    prepCodes(body, false);
-    body.addEventListener('click', codeClick);
-    const copy = async () => {
-      const bars = [...body.querySelectorAll('.code-h, .code-more')];
-      bars.forEach(x => { x.style.display = 'none'; });
-      const ok = await copyText(body.innerText);
-      bars.forEach(x => { x.style.display = ''; });
-      toast(ok ? '已复制正文' : '复制失败', ok ? '' : 'err');
-      return false;
-    };
-    return dialog(title || '文档', body, { cls: 'preview doc', buttons: [
-      { text: '复制正文', fn: copy },
-      { text: '下载 .md', fn: () => { saveCode(box); return false; } },
-      { text: '关闭', kind: 'primary' },
-    ] });
-  }
+  if (box.dataset.kind === 'markdown') return docDialog(title || '文档', text, optsFor(box), () => saveCode(box), '下载 .md');
   let p;
   try { p = await savePreview(text); } catch (e) { return toast(e.message, 'err'); }
-  const frame = h('iframe', { class: 'pv-frame', src: p.url, sandbox: PREVIEW_SANDBOX, allow: 'clipboard-write',
+  pageDialog(p.url, title || '网页预览', () => saveCode(box));
+}
+
+// 网页在大弹窗里跑（沙箱，见 app.py 的 PREVIEW_CSP）
+function pageDialog(url, title, download) {
+  const frame = h('iframe', { class: 'pv-frame', src: url, sandbox: PREVIEW_SANDBOX, allow: 'clipboard-write',
     referrerpolicy: 'no-referrer', title: '网页预览' });
-  dialog(title || '网页预览', frame, { cls: 'preview', buttons: [
-    { text: '新标签页打开', fn: () => { window.open(p.url, '_blank', 'noopener'); return false; } },
-    { text: '下载', fn: () => { saveCode(box); return false; } },
+  dialog(title, frame, { cls: 'preview', buttons: [
+    { text: '新标签页打开', fn: () => { window.open(url, '_blank', 'noopener'); return false; } },
+    { text: '下载', fn: () => { download(); return false; } },
     { text: '关闭', kind: 'primary' },
   ] });
+}
+
+// 文档阅读弹窗：排好版的全文，可以复制正文、下载
+function docDialog(title, text, opts, download, dlText = '下载') {
+  const body = h('div', { class: 'md doc-read' });
+  body.innerHTML = renderMarkdown(text, opts);
+  fixImgs(body);
+  prepCodes(body, false);
+  body.addEventListener('click', codeClick);
+  const copy = async () => {
+    const bars = [...body.querySelectorAll('.code-h, .code-more')];
+    bars.forEach(x => { x.style.display = 'none'; });
+    const ok = await copyText(body.innerText);
+    bars.forEach(x => { x.style.display = ''; });
+    toast(ok ? '已复制正文' : '复制失败', ok ? '' : 'err');
+    return false;
+  };
+  return dialog(title, body, { cls: 'preview doc', buttons: [
+    { text: '复制正文', fn: copy },
+    { text: dlText, fn: () => { download(); return false; } },
+    { text: '关闭', kind: 'primary' },
+  ] });
+}
+
+// ---------- 回答里的图片：沙箱产出、网上的图 ----------
+// 正文里 ![说明](图.png)：是这个回答在沙箱里生成的文件 → /out/<令牌>/<文件>；
+// 网上的图（https://…）：打开了代取（ROUNDTABLE_REMOTE_IMAGES=proxy）→ /api/img?u=…，否则照旧显示成链接。
+
+const outUrl = (r, f, dl) => `/out/${r.out_token}/${f.name.split('/').map(encodeURIComponent).join('/')}?v=${f.t}${dl ? '&dl=1' : ''}`;
+
+function imgFor(r, base = '') {
+  const local = outFor(r, base);
+  return src => /^https?:\/\//i.test(src) ? (S.me?.remote_images === 'proxy' ? '/api/img?u=' + encodeURIComponent(src) : null) : local(src);
+}
+
+// 相对路径 → 这个回答的沙箱产出的地址（没有这个文件就 null）
+function outFor(r, base = '') {
+  const outs = new Map((r?.outputs || []).map(f => [f.name, f]));
+  return src => {
+    if (!r?.out_token || !outs.size || !src || src.startsWith('#') || /^[a-z][a-z0-9+.-]*:/i.test(src)) return null;
+    let p = src.split(/[?#]/)[0];
+    try { p = decodeURIComponent(p); } catch { /* 原样用 */ }
+    p = p.replace(/^\/?work\//, '');
+    const parts = [];
+    for (const seg of ((p.startsWith('/') ? '' : base) + '/' + p).split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') parts.pop(); else parts.push(seg);
+    }
+    const f = outs.get(parts.join('/'));
+    return f ? outUrl(r, f) : null;
+  };
+}
+
+// 代码块所在的那个回答（找图片用）
+function optsFor(el) {
+  const card = el.closest('[data-rid]');
+  return { img: imgFor(card && refs.get(card.dataset.rid)?.r) };
+}
+
+function fixImgs(root) {
+  for (const sp of root.querySelectorAll('span.md-img')) {
+    const src = sp.dataset.src || '', alt = sp.dataset.alt || '', orig = sp.dataset.orig || '';
+    const remote = src.startsWith('/api/img?');
+    if (!remote && !src.startsWith('/out/')) continue;
+    const img = h('img', { class: 'md-img-el', src, alt, loading: 'lazy', title: remote ? orig : alt });
+    img.addEventListener('error', () => img.replaceWith(remote && /^https?:/i.test(orig)
+      ? h('a', { class: 'img-link', href: orig, target: '_blank', rel: 'noopener noreferrer nofollow', text: '🖼 ' + alt })
+      : h('span', { class: 'img-stub', text: `[${alt}]` })), { once: true });
+    img.addEventListener('click', () => lightbox(src, alt || orig, remote ? { orig } : { dl: src + '&dl=1' }));
+    sp.replaceWith(img);
+  }
+}
+
+// 正文里指向产出文件的相对链接（[报告.md](报告.md)）：网页、文档在弹窗里打开，别的直接下载
+function fixLinks(root, r, base = '') {
+  const find = outFor(r, base);
+  for (const a of root.querySelectorAll('a[href]')) {
+    const url = find(a.getAttribute('href'));
+    if (!url) continue;
+    const f = (r.outputs || []).find(x => url.startsWith(outUrl(r, x).split('?')[0] + '?'));
+    a.setAttribute('href', url);
+    if (f?.kind === 'page' || f?.kind === 'doc') {
+      a.addEventListener('click', e => { e.preventDefault(); outOpen(r, f); });
+    } else if (f && f.kind !== 'image') a.setAttribute('href', outUrl(r, f, 1));
+  }
+}
+
+// ---------- 代码沙箱的产出 ----------
+
+function paintOuts(r) {
+  const ref = refs.get(r.id);
+  if (!ref) return;
+  const fs = r.outputs || [];
+  const sig = r.out_token + JSON.stringify(fs.map(f => [f.name, f.t]));
+  if (ref.outSig === sig) return;
+  ref.outSig = sig;
+  ref.outs.hidden = !fs.length || !r.out_token;
+  if (ref.outs.hidden) return ref.outs.replaceChildren();
+  const by = k => fs.filter(f => f.kind === k);
+  const rest = fs.filter(f => !['image', 'page', 'doc'].includes(f.kind));
+  const kids = [h('div', { class: 'outs-h' }, icon('code'), h('span', { text: `沙箱里生成了 ${fs.length} 个文件` }))];
+  const imgs = by('image');
+  if (imgs.length) kids.push(h('div', { class: 'imgs outs-imgs' }, imgs.map(f => h('button', { class: 'gen-img', type: 'button', title: f.name,
+    onclick: () => lightbox(outUrl(r, f), f.name, { dl: outUrl(r, f, 1), name: f.name.split('/').pop() }) },
+    h('img', { src: outUrl(r, f), alt: f.name, loading: 'lazy' }), h('span', { class: 'out-cap', text: f.name })))));
+  for (const f of by('page')) kids.push(outCard(r, f, 'page'));
+  for (const f of by('doc')) kids.push(outCard(r, f, 'doc'));
+  if (rest.length) kids.push(h('div', { class: 'out-files' }, rest.map(f => h('a', { class: 'out-file', href: outUrl(r, f, 1),
+    download: f.name.split('/').pop(), title: '下载' }, icon('download'), h('span', { class: 'out-name', text: f.name }),
+    h('span', { class: 'out-size', text: fmtSize(f.size) })))));
+  ref.outs.replaceChildren(...kids);
+}
+
+const outDl = (r, f) => () => { const a = h('a', { href: outUrl(r, f, 1), download: f.name.split('/').pop() }); document.body.append(a); a.click(); a.remove(); };
+const outBase = f => f.name.includes('/') ? f.name.slice(0, f.name.lastIndexOf('/')) : '';
+
+async function outOpen(r, f, text = null) {
+  if (f.kind === 'page') return pageDialog(outUrl(r, f), f.name, outDl(r, f));
+  try { text ??= await (await fetch(outUrl(r, f))).text(); } catch { return toast('读不到这个文件', 'err'); }
+  docDialog(f.name, text, { img: imgFor(r, outBase(f)) }, outDl(r, f));
+}
+
+function outCard(r, f, kind) {
+  const url = outUrl(r, f), dl = outDl(r, f), base = outBase(f);
+  const body = h('div', { class: 'card-body' });
+  let text = null;
+  const open = () => outOpen(r, f, text);
+  if (kind === 'page') body.append(thumbEl(url), hit('打开网页', open));
+  else {
+    body.append(h('div', { class: 'pv-thumb-wait', text: '读取中…' }), hit('打开看全文', open));
+    fetch(url).then(x => x.text()).then(t => { text = t; body.firstChild.replaceWith(docPeek(t, { img: imgFor(r, base) })); })
+      .catch(() => { body.firstChild.textContent = '读不到这个文件'; });
+  }
+  const btn = (t, fn) => h('button', { type: 'button', class: 'code-act', text: t, onclick: fn });
+  return h('div', { class: 'code card out-card' },
+    h('div', { class: 'code-h' }, h('span', { class: 'code-l' }, kind === 'page' ? '网页' : '文档', h('b', { text: f.name })),
+      h('span', { class: 'code-acts' }, btn('打开', open), kind === 'page' ? btn('新标签页', () => window.open(url, '_blank', 'noopener')) : null,
+        btn('下载', dl))), body);
+}
+
+export function applyOut(ev) {
+  if (!mine(ev)) return;
+  const r = findResp(ev.turn_id, ev.id);
+  if (!r) return;
+  r.outputs = ev.files;
+  paintOuts(r);
+  paintBody(r);                                  // 正文里引用的图片可能刚生成出来
+  keep();
 }
 
 // 代码块上的按钮（对话正文和文档阅读弹窗共用）
@@ -697,12 +840,18 @@ function codeClick(e) {
 
 // ---------- 看大图 ----------
 
-export function lightbox(f) {
+export function lightboxFile(f) {
+  lightbox(`/api/files/${f.id}`, f.name + (f.w ? ` · ${f.w}×${f.h}` : ''), { dl: `/api/files/${f.id}?dl=1`, name: f.name });
+}
+
+// src：图片地址；opt.dl：下载地址；opt.orig：网上的原图地址（代取来的图，给一个“原图”链接）
+export function lightbox(src, label, opt = {}) {
   const back = h('div', { class: 'dlg-back lightbox' });
   const close = () => back.remove();
-  back.append(h('img', { src: `/api/files/${f.id}`, alt: f.name, onclick: close }),
-    h('div', { class: 'lb-bar' }, h('span', { class: 'lb-name', text: f.name + (f.w ? ` · ${f.w}×${f.h}` : '') }),
-      h('a', { class: 'btn', href: `/api/files/${f.id}?dl=1`, download: f.name }, '下载'),
+  back.append(h('img', { src, alt: label, onclick: close }),
+    h('div', { class: 'lb-bar' }, h('span', { class: 'lb-name', text: label }),
+      opt.orig ? h('a', { class: 'btn', href: opt.orig, target: '_blank', rel: 'noopener noreferrer nofollow' }, '原图') : null,
+      opt.dl ? h('a', { class: 'btn', href: opt.dl, download: opt.name || label }, '下载') : null,
       h('button', { class: 'btn', type: 'button', onclick: close }, '关闭')));
   back.addEventListener('click', e => { if (e.target === back) close(); });
   document.body.append(back);

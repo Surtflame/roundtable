@@ -892,7 +892,7 @@ class RunCtx:
         self.tasks: set = set()
 
     def names(self) -> list[str]:
-        return [s["name"] for s in self.servers.values()]
+        return [s["name"] for s in self.servers.values() if not s.get("local")]
 
     # --- 给 claude / codex：连本机网关 ---
 
@@ -953,12 +953,17 @@ class RunCtx:
         self._emit(item)
         t0 = time.time()
         try:
-            s = get(srv["id"])
-            if (not s or not _live(s) or _denied_url(s["url"]) or _denied_info(s["info"], s["tools"])
-                    or not any(t["name"] == tool["name"] and t.get("enabled") for t in s["tools"])):
-                raise McpError("用户刚刚在设置里把这个工具关掉了")
-            text, bad = _flatten(await rpc(s, "tools/call", {"name": tool["name"], "arguments": args},
-                                           timeout=config.MCP_CALL_TIMEOUT))
+            if srv.get("local"):                  # 圆桌自己的工具（代码沙箱，见 sandbox.py），不经过上游
+                text, bad = await srv["local"].call(tool["name"], args)
+                if len(text) > config.MCP_RESULT_CAP:
+                    text = text[:config.MCP_RESULT_CAP] + "\n…（结果太长，后面截掉了）"
+            else:
+                s = get(srv["id"])
+                if (not s or not _live(s) or _denied_url(s["url"]) or _denied_info(s["info"], s["tools"])
+                        or not any(t["name"] == tool["name"] and t.get("enabled") for t in s["tools"])):
+                    raise McpError("用户刚刚在设置里把这个工具关掉了")
+                text, bad = _flatten(await rpc(s, "tools/call", {"name": tool["name"], "arguments": args},
+                                               timeout=config.MCP_CALL_TIMEOUT))
         except McpError as e:
             text, bad = f"工具调用失败：{e}", True
         except asyncio.CancelledError:
@@ -972,8 +977,12 @@ class RunCtx:
         return _result(text, bad)
 
 
-def open_run(sink) -> RunCtx | None:
-    """给一次回答准备 MCP。没有可用的工具就返回 None（模型那边完全看不到 MCP）。"""
+LOCAL_SLUG = "rt_sandbox"
+
+
+def open_run(sink, local=None) -> RunCtx | None:
+    """给一次回答准备 MCP。没有可用的工具就返回 None（模型那边完全看不到 MCP）。
+    local：这次回答的代码沙箱（sandbox.Box），作为一个本地“服务器”加进去，和接的远程工具走同一条路。"""
     srv = {}
     for s in servers():
         if not _live(s) or _denied_url(s["url"]) or _denied_info(s["info"], s["tools"]):
@@ -981,6 +990,11 @@ def open_run(sink) -> RunCtx | None:
         tools = {t["x"]: t for t in s["tools"] if t.get("enabled") and t.get("x")}
         if tools:
             srv[s["slug"]] = {"id": s["id"], "name": s["name"], "tools": tools}
+    if local is not None:
+        slug = LOCAL_SLUG
+        while slug in srv:
+            slug += "_"
+        srv[slug] = {"id": None, "name": "代码沙箱", "tools": local.tools(), "local": local}
     if not srv:
         return None
     ctx = RunCtx(sink, srv)

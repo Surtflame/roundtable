@@ -202,6 +202,29 @@ MCP_DENY_TOOLS = _csv("ROUNDTABLE_MCP_DENY_TOOLS")
 MCP_MAX_SERVERS = 20
 
 
+# ---------- 代码沙箱（可选，默认关；见 docs/sandbox.md） ----------
+
+# on：提问时可以勾“沙箱”，模型就多了两个工具——在这次回答自己的目录里跑 Python、写文件，产出直接显示在回答里。
+# 代码由圆桌放进 bubblewrap 里跑（模型本身的权限不变），需要 bwrap 和一个装好常用库的 Python。
+SANDBOX = _get("ROUNDTABLE_SANDBOX", "off").lower()
+if SANDBOX not in ("on", "off"):
+    raise ConfigError(f"ROUNDTABLE_SANDBOX 只能是 on / off，现在是 {SANDBOX!r}")
+SANDBOX_PYTHON = _get("ROUNDTABLE_SANDBOX_PYTHON", "/usr/bin/python3")    # 建议单独建一个 venv，装 numpy pandas matplotlib
+SANDBOX_TIMEOUT = _int("ROUNDTABLE_SANDBOX_TIMEOUT", 60, 5, 1800)        # 一段代码最多跑多久（秒）
+SANDBOX_MEM_MB = _int("ROUNDTABLE_SANDBOX_MEM_MB", 1024, 256, 65536)     # 一段代码最多用多少内存（地址空间）
+SANDBOX_CONCURRENCY = _int("ROUNDTABLE_SANDBOX_CONCURRENCY", 1, 1, 16)   # 同一时间最多跑几段（小内存机器保持 1）
+SANDBOX_MAX_MB = _int("ROUNDTABLE_SANDBOX_MAX_MB", 50, 1, 10240)         # 一个回答的产出文件总共最多多大
+_sn = _get("ROUNDTABLE_SANDBOX_NET", "off").lower()
+if _sn not in ("on", "off"):
+    raise ConfigError(f"ROUNDTABLE_SANDBOX_NET 只能是 on / off，现在是 {_sn!r}")
+SANDBOX_NET = _sn == "on"                                                  # 代码能不能联网（默认不能）
+
+# 回答里引用的网上图片：proxy = 由服务器代取、缓存后显示（浏览器不直接连对方网站）；off = 只显示成链接
+REMOTE_IMAGES = _get("ROUNDTABLE_REMOTE_IMAGES", "proxy").lower()
+if REMOTE_IMAGES not in ("proxy", "off"):
+    raise ConfigError(f"ROUNDTABLE_REMOTE_IMAGES 只能是 proxy / off，现在是 {REMOTE_IMAGES!r}")
+
+
 def openrouter_key() -> str:
     return _get("OPENROUTER_API_KEY")
 

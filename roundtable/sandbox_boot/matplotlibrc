@@ -1,0 +1,8 @@
+# 沙箱里的 matplotlib 默认设置：不用图形界面；中文字体按顺序找第一个装了的；负号不用 Unicode 减号（很多中文字体里没有）
+backend: Agg
+font.family: sans-serif
+font.sans-serif: Noto Sans CJK SC, Noto Sans SC, Source Han Sans SC, Source Han Sans CN, WenQuanYi Zen Hei, WenQuanYi Micro Hei, Droid Sans Fallback, DejaVu Sans
+axes.unicode_minus: False
+figure.dpi: 100
+savefig.dpi: 150
+savefig.bbox: tight

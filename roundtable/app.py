@@ -11,6 +11,7 @@ import asyncio
 import hashlib
 import html
 import json
+import mimetypes
 import re
 import time
 import urllib.parse
@@ -22,7 +23,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
                                StreamingResponse)
 from starlette.datastructures import Headers, MutableHeaders
 
-from . import auth, backends, config, db, engine, files, mcp, models, rules
+from . import auth, backends, config, db, engine, files, imgproxy, mcp, models, rules, sandbox
 
 BOOT = db.new_id()
 # 配了网页终端（另一个进程、另一个来源）的话：只许它把本站嵌进 iframe（frame-ancestors），本站也只嵌它（frame-src）——
@@ -77,6 +78,8 @@ class Guard:
         user, status, why = auth.authenticate(headers, scope.get("client"))
         if path == "/healthz":
             pass
+        elif path.startswith("/out/") and method in ("GET", "HEAD"):
+            pass                                  # 沙箱产出：靠地址里的随机令牌（沙箱里的网页取图片带不了登录），见 out_file
         elif not user and config.AUTH_MODE == "none":
             return await self._deny(send, status, why)          # 不是本机直连：登录页也不给看
         elif not user and config.AUTH_MODE == "external":
@@ -108,7 +111,8 @@ class Guard:
                 if not config.TERM_URL and "frame-ancestors" not in (own or ""):
                     h["X-Frame-Options"] = "DENY"         # 配了终端时由 CSP 的 frame-ancestors 管（只许终端那个来源）
                 h["Cross-Origin-Opener-Policy"] = "same-origin"
-                h["Cross-Origin-Resource-Policy"] = "same-origin"
+                if "cross-origin-resource-policy" not in h:
+                    h["Cross-Origin-Resource-Policy"] = "same-origin"
                 h["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
                 if not own:
                     h["Content-Security-Policy"] = CSP
@@ -136,12 +140,17 @@ async def lifespan(_app):
     slow_cb = bool(config.CODEBUDDY_BIN)             # 装了 CodeBuddy：它的检测慢，放到后台做
     await backends.probe(codebuddy=not slow_cb)
     await mcp.start_gateway()
+    await sandbox.probe()
     st = backends.status()
     print(f"圆桌 Roundtable：{config.PUBLIC_URL}（监听 {config.HOST}:{config.PORT}，登录方式 {config.AUTH_MODE}）", flush=True)
     for name in ("claude", "codex", "codebuddy", "openrouter"):
         if name == "codebuddy" and slow_cb:
             continue                                # 检测完了它自己打这一行
         print(f"  {name}: " + ("可用 " + st[name].get("version", "") if st[name]["ok"] else "未启用 —— " + st[name]["why"]),
+              flush=True)
+    sb = sandbox.status()
+    if config.SANDBOX == "on":
+        print("  代码沙箱: " + (f"可用 Python {sb['python']}（{' '.join(sb['libs']) or '只有标准库'}）" if sb["ok"] else "未启用 —— " + sb["why"]),
               flush=True)
     asyncio.create_task(models.openrouter_catalog())
     if slow_cb:
@@ -407,7 +416,9 @@ async def me(request: Request):
             "rules": rules.list_all(),
             # 网页终端的地址（没配、或者这个人不许进终端，就是空的，左边栏不出“终端”）
             "term_url": (config.TERM_URL + "/") if config.TERM_URL and _term_ok(request.scope["state"]["user"]) else "",
-            "limits": {"max_models": config.MAX_MODELS_PER_TURN, "max_upload": config.MAX_UPLOAD}}
+            "limits": {"max_models": config.MAX_MODELS_PER_TURN, "max_upload": config.MAX_UPLOAD},
+            "sandbox": sandbox.status() if config.SANDBOX == "on" else None,
+            "remote_images": config.REMOTE_IMAGES}
 
 
 @api.get("/api/models")
@@ -555,7 +566,8 @@ async def post_turn(request: Request):
     try:
         return await engine.create_turn(d.get("conv_id") or None, text, att, d.get("models") or [],
                                         d.get("mode") or "parallel", d.get("rounds") or 1, d.get("synth"),
-                                        bool(d.get("web")), d.get("replace_from") or None, d.get("rules"))
+                                        bool(d.get("web")), d.get("replace_from") or None, d.get("rules"),
+                                        use_sandbox=bool(d.get("sandbox")))
     except ValueError as e:
         bad(str(e))
 
@@ -619,6 +631,46 @@ async def get_file(fid: str, dl: int = 0):
     return FileResponse(f["path"], media_type=mime, headers={
         "Content-Disposition": disp, "Cache-Control": "private, max-age=31536000, immutable",
         "Content-Security-Policy": "default-src 'none'; sandbox" if f["mime"] != "application/pdf" else CSP})
+
+
+# ---------- 代码沙箱的产出、网上图片代取 ----------
+
+OUT_MIME = {".md": "text/markdown", ".markdown": "text/markdown", ".csv": "text/csv", ".tsv": "text/tab-separated-values",
+            ".txt": "text/plain", ".log": "text/plain", ".py": "text/plain", ".yaml": "text/plain", ".yml": "text/plain",
+            ".sql": "text/plain", ".tex": "text/plain", ".json": "application/json", ".svg": "image/svg+xml",
+            ".webp": "image/webp", ".avif": "image/avif", ".html": "text/html", ".htm": "text/html"}
+
+
+@api.get("/out/{token}/{path:path}")
+async def out_file(token: str, path: str, dl: int = 0):
+    """代码沙箱的产出文件。不看登录、只认地址里的令牌（每次生成换一个）：沙箱里跑的网页（opaque origin）
+    去取同目录的图片时不会带 Cookie。只读这个回答自己的产出（附件、隐藏文件、目录外的都不给）。"""
+    r = db.q1("SELECT id FROM responses WHERE out_token=?", (token,)) if re.fullmatch(r"[A-Za-z0-9_-]{24,64}", token) else None
+    p = sandbox.resolve(r["id"], path) if r else None
+    cors = {"Cross-Origin-Resource-Policy": "cross-origin", "Access-Control-Allow-Origin": "*", "Cache-Control": "no-cache"}
+    if not p:
+        return PlainTextResponse("文件不存在（或者这个回答已经重新生成过了）", 404, headers=cors)
+    ext = p.suffix.lower()
+    mime = OUT_MIME.get(ext) or mimetypes.guess_type(p.name)[0] or "application/octet-stream"
+    page = ext in sandbox.PAGE
+    texty = mime.startswith("text/") or mime in ("application/json", "image/svg+xml")
+    show = not dl and (page or texty or mime.startswith("image/"))
+    return FileResponse(p, headers={
+        **cors, "Content-Type": (mime + ("; charset=utf-8" if texty else "")) if show else "application/octet-stream",
+        "Content-Security-Policy": PREVIEW_CSP if page and show else "default-src 'none'; style-src 'unsafe-inline'; sandbox",
+        "Content-Disposition": ("inline" if show else "attachment") + "; filename*=UTF-8''" + urllib.parse.quote(p.name)})
+
+
+@api.get("/api/img")
+async def img_proxy(u: str = ""):
+    if config.REMOTE_IMAGES != "proxy":
+        bad("没有打开网上图片代取", 404)
+    try:
+        path, mime = await imgproxy.fetch(u)
+    except imgproxy.ImgError as e:
+        bad(str(e), 404)
+    return FileResponse(path, media_type=mime, headers={
+        "Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; sandbox", "Cache-Control": "private, max-age=86400"})
 
 
 # ---------- 回答里网页代码块的预览 ----------

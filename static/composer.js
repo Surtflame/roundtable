@@ -73,7 +73,7 @@ function normalize(c) {
   let synth = c.synth && models.some(m => m.key === c.synth) ? c.synth : null;
   if (c.synth && !synth && models.length) synth = models[0].key;
   return { models, mode: c.mode === 'review' ? 'review' : 'parallel', rounds: Math.max(1, Math.min(c.rounds || 1, 3)), synth, web: c.web !== false,
-    rules: ruleIds(c.rules) };
+    rules: ruleIds(c.rules), sandbox: !!c.sandbox };
 }
 export function setCfg(c) {
   if (!c) return;
@@ -101,7 +101,7 @@ export function applyPreset(p) {
   if (!ms.length) return toast('这个预设里的模型现在都不可用', 'err');
   if (miss) toast(`预设里有 ${miss} 个模型现在不可用，已跳过`);
   setCfg({ models: ms, mode: p.mode === 'review' ? 'review' : 'parallel', rounds: p.rounds || 1,
-    synth: p.mode === 'review' ? (p.synth || null) : null, web: S.cfg.web, rules: S.cfg.rules });
+    synth: p.mode === 'review' ? (p.synth || null) : null, web: S.cfg.web, rules: S.cfg.rules, sandbox: S.cfg.sandbox });
   focusInput();
 }
 
@@ -163,6 +163,13 @@ export function renderComposer() {
   kids.push(h('button', { class: 'tool txt' + (c.web ? ' on' : ''), type: 'button', 'aria-pressed': String(c.web),
     title: c.web ? '已允许联网搜索，点击关闭' : '已关闭联网搜索，点击开启',
     onclick: () => { c.web = !c.web; renderComposer(); } }, icon('globe'), h('span', { text: '联网' })));
+  if (S.me?.sandbox?.ok) {                       // 部署时打开了代码沙箱（ROUNDTABLE_SANDBOX=on）才有这个开关
+    const sb = S.me.sandbox;
+    kids.push(h('button', { class: 'tool txt' + (c.sandbox ? ' on' : ''), type: 'button', 'aria-pressed': String(!!c.sandbox),
+      title: (c.sandbox ? '已打开代码沙箱，点击关闭' : '打开代码沙箱') + `\n模型可以在隔离的环境里跑 Python（${(sb.libs || []).join('、') || '标准库'}）、`
+        + `生成图表、网页、文档，产出直接显示在回答下面。${sb.net ? '' : '代码不能联网。'}OpenRouter 上不支持工具的模型用不了。`,
+      onclick: () => { c.sandbox = !c.sandbox; renderComposer(); } }, icon('code'), h('span', { text: '沙箱' })));
+  }
   const mc = S.mcp;
   if (mc && (mc.on.length || mc.idle.length || mc.attention.length)) {
     const tip = [mc.on.length ? `模型现在能用：${mc.on.map(x => `${x.name}（${x.tools} 个工具）`).join('、')}` : '现在没有工具给模型用',
@@ -298,7 +305,8 @@ async function send() {
   const sm = mode === 'review' && c.synth ? c.models.find(m => m.key === c.synth) : null;
   const replaced = S.editing;
   const body = { conv_id: S.curId, text, attachments: atts, models: c.models, mode, rounds: c.rounds,
-    synth: sm ? { key: sm.key, effort: sm.effort } : null, web: c.web, rules: ruleIds(c.rules), replace_from: replaced };
+    synth: sm ? { key: sm.key, effort: sm.effort } : null, web: c.web, rules: ruleIds(c.rules), replace_from: replaced,
+    sandbox: !!c.sandbox && !!S.me?.sandbox?.ok };
   sending = true;
   refreshSend();
   let r;

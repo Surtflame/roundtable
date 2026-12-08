@@ -66,6 +66,7 @@ export function cfgFromServer(c) {
     models, mode: c.mode === 'review' ? 'review' : c.mode === 'parallel' ? 'parallel' : (localGet('multiMode') || 'parallel'),
     rounds: Math.max(1, Math.min(c.rounds || 1, 3)), synth, web: c.web !== false,
     rules: c.rules === undefined ? S.cfg.rules || [] : ruleIds(c.rules),   // 有这个功能之前的对话没有这一项：保持现在勾的不动
+    sandbox: !!c.sandbox,
   };
 }
 // 配置里的规则模板可能是 id，也可能是 {id, name}（一轮记下的快照）；只留现在还在的

@@ -110,7 +110,7 @@ class Guard:
         path, method = scope["path"], scope["method"]
         if method == "OPTIONS":
             return await self._deny(send, 405, "不支持")
-        if path not in NO_LOGIN:
+        if path not in NO_LOGIN and not (path.startswith("/fsv/") and method in ("GET", "HEAD")):   # /fsv/：靠令牌，见 fsapi.view_token
             user, status, why = auth.identify(headers, scope.get("client"), sid)
             if not user:
                 if status == 401 and path == "/" and method == "GET":        # 浏览器直接打开：给一个去登录的页面
@@ -141,7 +141,8 @@ class Guard:
                 # 谁能把这个站嵌进 iframe 由 CSP 的 frame-ancestors 管（只许圆桌），所以不发 X-Frame-Options。
                 # 前面的反向代理要是自己加了 X-Frame-Options: DENY，有 frame-ancestors 时浏览器按规范忽略它
                 h["Cross-Origin-Opener-Policy"] = "same-origin"
-                h["Cross-Origin-Resource-Policy"] = "same-origin"
+                if "cross-origin-resource-policy" not in h:
+                    h["Cross-Origin-Resource-Policy"] = "same-origin"
                 h["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
                 if "content-security-policy" not in h:
                     h["Content-Security-Policy"] = CSP
@@ -681,10 +682,23 @@ async def fs_download(path: str, inline: int = 0):
         "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": "no-store"})
 
 
-@api.get("/api/fs/view")
-async def fs_view(path: str):
-    p, ctype = fsapi.view_info(path)
-    return FileResponse(p, headers={"Content-Type": ctype, "Content-Security-Policy": PREVIEW_CSP, "Cache-Control": "no-store"})
+@api.post("/api/fs/view-token")
+async def fs_view_token(request: Request):
+    d = await body_json(request)
+    return fsapi.view_token(d.get("path") or "")
+
+
+@api.get("/fsv/{tok}/{rel:path}")
+async def fs_view(tok: str, rel: str):
+    """网页文件的预览（和它同目录的资源）。不看登录、只认令牌：沙箱里的网页取资源时浏览器不带 Cookie。"""
+    hit = fsapi.view_file(tok, rel)
+    cors = {"Cross-Origin-Resource-Policy": "cross-origin", "Access-Control-Allow-Origin": "*", "Cache-Control": "no-store"}
+    if not hit:
+        return PlainTextResponse("没有这个文件（或者预览链接过期了，回到文件管理里重新打开）", 404, headers=cors)
+    p, ctype = hit
+    page = os.path.splitext(p)[1].lower() in fsapi.PAGE_TYPES
+    return FileResponse(p, headers={**cors, "Content-Type": ctype,
+                                    "Content-Security-Policy": PREVIEW_CSP if page else "default-src 'none'; style-src 'unsafe-inline'; sandbox"})
 
 
 # 对话那边的 Markdown 排版（md.js、md.css、markdown-it 等），文件管理里看 .md 时按需载入，免得两边各放一份

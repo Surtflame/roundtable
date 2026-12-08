@@ -140,7 +140,6 @@ async function newFile() {
 // 打开一个文件：网页和 Markdown 先看效果（可以切到源文件改），文本可以改，图片直接看，别的只给下载
 const PAGE = /\.(html?|xhtml)$/i, MARKDOWN = /\.(md|markdown|mdown|mkd)$/i;
 const dirOf = p => p.slice(0, p.lastIndexOf('/')) || '/';
-const viewUrl = full => `/api/fs/view?path=${encodeURIComponent(full)}`;
 
 async function openFile(full) {
   let f;
@@ -193,7 +192,9 @@ function editor(full, f, onSaved) {
 function openPage(full, f, head, kind) {
   const ed = f.kind === 'text' ? editor(full, f, () => { if (mode === 'view') show('view'); }) : null;
   const pane = h('div', { class: 'fv-pane' });
-  let mode = 'view', view = null;
+  let mode = 'view', view = null, pv = null;
+  // 网页的预览地址：一个短期令牌，管这个网页所在的目录（同目录的图片、样式能加载），见 term/fsapi.py 的 view_token
+  const pageUrl = async () => (pv ||= await api('POST', '/api/fs/view-token', { path: full }));
   const seg = ed ? h('div', { class: 'fv-seg', role: 'tablist' },
     h('button', { type: 'button', class: 'on', text: kind === 'html' ? '网页' : '排版', onclick: () => show('view') }),
     h('button', { type: 'button', text: '源文件', onclick: () => show('src') })) : null;
@@ -204,7 +205,10 @@ function openPage(full, f, head, kind) {
     if (m === 'src') { note.textContent = ''; pane.replaceChildren(ed.ta); setTimeout(() => ed.ta.focus(), 30); return; }
     note.textContent = kind === 'html' && ed?.dirty() ? '网页显示的是保存过的版本' : '';
     if (kind === 'html') {
-      view = h('iframe', { class: 'fv-frame', src: viewUrl(full) + '&t=' + Date.now(), title: '网页预览', referrerpolicy: 'no-referrer',
+      let p;
+      try { p = await pageUrl(); } catch (e) { return pane.replaceChildren(h('p', { class: 'dlg-msg', text: '打不开：' + e.message })); }
+      if (p.scope === 'file' && !note.textContent) note.textContent = '这个网页放在大目录里，同目录的图片、样式不会加载';
+      view = h('iframe', { class: 'fv-frame', src: p.url + '?t=' + Date.now(), title: '网页预览', referrerpolicy: 'no-referrer',
         sandbox: 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-forms', allow: 'clipboard-write' });
       return pane.replaceChildren(view);
     }
@@ -245,7 +249,11 @@ function openPage(full, f, head, kind) {
     ? h('div', { class: 'fv-head', text: f.kind === 'big' ? '文件较大，只能看网页，不能在这里改。' : '不是 UTF-8 编码，只能看网页，不能在这里改。' }) : null;
   const d = dialog(baseName(full), h('div', { class: 'fv fv-page' }, h('div', { class: 'fv-bar' }, head, h('div', { class: 'fv-tools' }, note, ed?.state, seg)), extra, pane), {
     cls: 'wide tall page', esc: !ed, buttons: [
-      kind === 'html' ? { text: '新标签页打开', fn: () => { window.open(viewUrl(full), '_blank', 'noopener'); return false; } } : null,
+      kind === 'html' ? { text: '新标签页打开', fn: () => {
+        const w = window.open('', '_blank');                        // 先开窗口（拿到令牌要等一下，等完再开会被当成弹窗拦掉）
+        pageUrl().then(p => { if (w) { w.opener = null; w.location = p.url; } }, e => { w?.close(); toast(e.message, 'err'); });
+        return false;
+      } } : null,
       ed || kind === 'md' ? { text: '复制正文', fn: copyBody } : null,
       { text: '下载', fn: () => { download(full); return false; } },
       { text: '关闭', fn: () => ed ? ed.canClose() : true },
