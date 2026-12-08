@@ -38,7 +38,12 @@ WS_ORIGIN = config.ORIGIN.replace("https://", "wss://").replace("http://", "ws:/
 _peer = config.CHAT_ORIGIN if rt.AUTH_MODE != "none" else "http://localhost:* http://127.0.0.1:*"
 CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
        f"font-src 'self'; connect-src 'self' {WS_ORIGIN if rt.AUTH_MODE != 'none' else 'ws://localhost:* ws://127.0.0.1:*'}; "
-       f"frame-ancestors {_peer}; frame-src {_peer}; base-uri 'none'; form-action 'self'; object-src 'none'")
+       f"frame-ancestors {_peer}; frame-src 'self' {_peer}; base-uri 'none'; form-action 'self'; object-src 'none'")
+# 文件管理里预览网页文件：sandbox 不带 allow-same-origin，页面在一个谁都不是的来源（opaque origin）里跑——
+# 碰不到终端的页面和 Cookie，调终端的接口也不带登录，所以脚本可以放开跑、外部的字体和图表库也照常加载。
+# 新标签页里单独打开也一样（靠的是这个响应头）。页面里相对路径引用的同目录图片/样式拿不到（请求不带登录）。
+PREVIEW_CSP = ("sandbox allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-forms; "
+               f"frame-ancestors 'self' {_peer}")
 CSRF_HEADER = "roundtable-term"
 OPEN_PATHS = ("/api/auth/", "/static/")          # 没解锁也能访问的：锁屏页面自己要用
 NO_LOGIN = ("/healthz", "/auth/handoff")         # 没登录也能访问的
@@ -676,6 +681,14 @@ async def fs_download(path: str, inline: int = 0):
         "Content-Security-Policy": "default-src 'none'; sandbox", "Cache-Control": "no-store"})
 
 
+@api.get("/api/fs/view")
+async def fs_view(path: str):
+    p, ctype = fsapi.view_info(path)
+    return FileResponse(p, headers={"Content-Type": ctype, "Content-Security-Policy": PREVIEW_CSP, "Cache-Control": "no-store"})
+
+
+# 对话那边的 Markdown 排版（md.js、md.css、markdown-it 等），文件管理里看 .md 时按需载入，免得两边各放一份
+api.mount("/static/chat", StaticFiles(directory=rt.STATIC_DIR), name="static_chat")
 api.mount("/static", StaticFiles(directory=config.STATIC_DIR), name="static")
 
 app = Guard(api)

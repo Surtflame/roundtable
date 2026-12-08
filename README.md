@@ -18,6 +18,7 @@
   - **OpenRouter**——按量付费，几百个模型
 - **附件**：图片、PDF（含扫描版）、Word / Excel / PowerPoint、文本和代码文件。
 - **联网搜索**、**画图**（支持的模型）、思考过程和搜索记录可展开查看。
+- **代码块能看效果**：模型写的整页网页点“预览”就在沙箱里跑起来（也能新标签页打开），Markdown 和 SVG 就地切换成排版后的样子；每个代码块都能直接下载成文件。
 - **外部工具（MCP）**：在网页上接入远程 MCP 服务器，接一次对所有模型生效；支持固定令牌和 OAuth。默认一个都不接，接之前请读 [docs/mcp.md](docs/mcp.md) 里的风险说明。
 - **规则模板**：把你希望模型遵守的要求写成几份存起来，提问时勾上哪份带哪份，对这一轮的所有模型都生效。见 [docs/rules.md](docs/rules.md)。
 - **生成在服务器上进行**：关掉浏览器、手机锁屏都不影响，回来接着看。
@@ -77,7 +78,7 @@ systemd、HTTPS、反向代理、备份、升级：[docs/deploy.md](docs/deploy.
 - 每个请求都在应用最外层检查登录，包括静态文件和推送流；对话这边不用 WebSocket。
 - 聊天里的模型只能说话、联网搜索、画图：命令执行、文件读写、插件、你机器上给命令行工具配的 MCP 都关掉了；Codex 在 Linux 上还多套一层 bubblewrap 沙箱。隔离做不到的后端会被直接停用，而不是带着缺口跑。
 - 唯一的例外是你自己在网页上接进来、并且逐个勾选过的 MCP 工具。令牌留在圆桌这边，不交给模型。这一块的风险由你自己把握，见 [docs/mcp.md](docs/mcp.md)。
-- 跨站请求防护、严格的内容安全策略、模型输出清洗后才渲染。
+- 跨站请求防护、严格的内容安全策略、模型输出清洗后才渲染。预览模型写的网页时，网页放在沙箱里（浏览器眼里它不属于圆桌的来源），碰不到你的登录和数据。
 
 - 可选的网页终端是另一个进程、另一个域名，多一道动态验证码；它的 WebSocket 单独做了来源检查、一次性票据和定期复查。见 [docs/terminal.md](docs/terminal.md)。
 
@@ -109,6 +110,7 @@ systemd、HTTPS、反向代理、备份、升级：[docs/deploy.md](docs/deploy.
 
 - Backends: **Claude Code** (`claude -p`), **Codex CLI** (`codex exec`), Tencent's **CodeBuddy Code** (`codebuddy -p`) and **OpenRouter**. Use whichever you have; the CLIs are the unmodified official binaries, run as subprocesses under your own login.
 - Attachments (images, PDF, Office documents, text/code), web search, image output, visible reasoning/search traces.
+- Code blocks: preview HTML pages in a sandboxed frame (or a new tab), render Markdown/SVG in place, download any block as a file.
 - Runs continue on the server when you close the tab.
 - One Python process and one SQLite file. No build step, no CDN.
 - Three auth modes: `none` (loopback only), `google` (OIDC with an e-mail allowlist) and `password` (single password with lockout).

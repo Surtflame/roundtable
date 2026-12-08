@@ -73,6 +73,21 @@ body.side-collapsed .side { display: none; }
 textarea.fv-text { height: 62dvh; font-size: 13px; line-height: 1.5; resize: none; white-space: pre; tab-size: 4; }
 .fv-img { max-width: 100%; max-height: 66dvh; object-fit: contain; align-self: center; border-radius: 8px; background: var(--surface-2); }
 .dlg.tall { width: min(980px, 100%); }
+/* 网页 / Markdown 文件：弹窗尽量大，内容区占满 */
+.dlg.page { width: min(1200px, 100%); height: min(92dvh, 1400px); max-height: none; }
+.dlg.page .dlg-b { flex: 1; display: flex; overflow: hidden; padding-bottom: 10px; }
+.fv-page { flex: 1; min-width: 0; }
+.fv-tools { display: flex; align-items: center; gap: 10px; flex: none; }
+.fv-seg { display: inline-flex; border: 1px solid var(--border-strong); border-radius: 8px; overflow: hidden; flex: none; }
+.fv-seg button { padding: 3px 12px; font-size: 13px; color: var(--muted); }
+.fv-seg button + button { border-left: 1px solid var(--border-strong); }
+.fv-seg button.on { background: var(--accent-soft); color: var(--text); }
+.fv-pane { flex: 1; min-height: 0; display: flex; flex-direction: column; }
+.fv-pane > textarea.fv-text { flex: 1; height: auto; }
+.fv-frame { flex: 1; width: 100%; min-height: 0; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
+.fv-md { flex: 1; overflow: auto; padding: 8px 18px 24px; border: 1px solid var(--border); border-radius: 10px; background: var(--surface); font-size: 15px; }
+.fv-md .code-act { display: none; }              /* 对话里的“预览/下载”按钮，这里用不上 */
+.fv-md-wait { color: var(--muted); padding: 12px; }
 .dlg-msg { white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* 右边：标签条 + 终端 */
@@ -147,6 +162,10 @@ body.no-windows .term-host { visibility: hidden; }
   .term-host { padding: 4px 4px 6px 6px; }
   .dlg-back { padding: 8px; }
   textarea.fv-text { height: 52dvh; }
+  .dlg.page { height: calc(100dvh - 16px); }
+  .dlg.page .dlg-b { padding: 4px 8px 8px; }
+  .fv-page .fv-bar { flex-wrap: wrap; gap: 6px; }
+  .fv-md { padding: 6px 12px 20px; }
   .pop.as-sheet { left: 0 !important; right: 0; bottom: 0 !important; top: auto !important; max-width: none; width: 100%; border-radius: 18px 18px 0 0; }
 }
 @media (hover: none) { .tab-x, .file-more { opacity: 1; } }

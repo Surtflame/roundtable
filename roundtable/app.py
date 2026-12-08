@@ -8,6 +8,7 @@
 - 写操作要求自定义请求头 + Origin 同源（防 CSRF）。
 """
 import asyncio
+import hashlib
 import html
 import json
 import re
@@ -30,9 +31,17 @@ BOOT = db.new_id()
 _FRAME = "'none'"
 if config.TERM_URL:
     _FRAME = config.TERM_ORIGIN if config.AUTH_MODE != "none" else "http://localhost:* http://127.0.0.1:*"
+_FRAME_SRC = "'self'" if _FRAME == "'none'" else f"'self' {_FRAME}"       # 'self'：回答里网页代码块的预览
 CSP = ("default-src 'self'; img-src 'self' data: blob:; style-src 'self' 'unsafe-inline'; script-src 'self'; "
-       f"font-src 'self'; connect-src 'self'; frame-ancestors {_FRAME}; frame-src {_FRAME}; base-uri 'none'; form-action 'self'; "
+       f"font-src 'self'; connect-src 'self'; frame-ancestors {_FRAME}; frame-src {_FRAME_SRC}; base-uri 'none'; form-action 'self'; "
        "object-src 'none'")
+# 预览模型写的网页：sandbox 不带 allow-same-origin，浏览器把它当成一个谁都不是的来源（opaque origin）——
+# 读不到本站的 Cookie 和页面，调本站接口也不带登录（SameSite），所以它的脚本可以放开跑、外部的字体和图表库也照常加载。
+# 新标签页里直接打开也一样，靠的是这个响应头而不是 iframe 的属性。
+PREVIEW_SANDBOX = "allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-forms"
+PREVIEW_CSP = (f"sandbox {PREVIEW_SANDBOX}; frame-ancestors 'self'" + ("" if _FRAME == "'none'" else f" {_FRAME}"))
+PREVIEW_MAX = 5 * 1024 * 1024
+PREVIEW_KEEP = 30 * 86400
 CSRF_HEADER = "roundtable"
 PUBLIC = {"/healthz", "/login", "/favicon.ico", "/static/login.css", "/static/theme.js", "/static/icon.svg",
           "/auth/password", "/auth/google/start", "/auth/google/callback"}
@@ -95,12 +104,16 @@ class Guard:
                 h = MutableHeaders(scope=msg)
                 h["X-Content-Type-Options"] = "nosniff"
                 h["Referrer-Policy"] = "same-origin"      # no-referrer 会让浏览器把同站表单的 Origin 也写成 null
-                if not config.TERM_URL:                   # 配了终端时由上面 CSP 的 frame-ancestors 管（只许终端那个来源）
-                    h["X-Frame-Options"] = "DENY"
+                own = h.get("content-security-policy")    # 个别接口自己定了（文件、预览），别盖掉
+                if not config.TERM_URL and "frame-ancestors" not in (own or ""):
+                    h["X-Frame-Options"] = "DENY"         # 配了终端时由 CSP 的 frame-ancestors 管（只许终端那个来源）
                 h["Cross-Origin-Opener-Policy"] = "same-origin"
                 h["Cross-Origin-Resource-Policy"] = "same-origin"
                 h["Permissions-Policy"] = "geolocation=(), microphone=(), camera=()"
-                h["Content-Security-Policy"] = CSP
+                if not own:
+                    h["Content-Security-Policy"] = CSP
+                elif "frame-ancestors" not in own:
+                    h["Content-Security-Policy"] = f"{own}; frame-ancestors {_FRAME}"
                 if config.HTTPS:
                     h["Strict-Transport-Security"] = "max-age=31536000"
                 if "cache-control" not in h:
@@ -606,6 +619,34 @@ async def get_file(fid: str, dl: int = 0):
     return FileResponse(f["path"], media_type=mime, headers={
         "Content-Disposition": disp, "Cache-Control": "private, max-age=31536000, immutable",
         "Content-Security-Policy": "default-src 'none'; sandbox" if f["mime"] != "application/pdf" else CSP})
+
+
+# ---------- 回答里网页代码块的预览 ----------
+
+@api.post("/api/preview")
+async def preview_save(request: Request):
+    d = await body_json(request)
+    content = d.get("html")
+    if not isinstance(content, str) or not content.strip():
+        bad("没有内容")
+    if len(content.encode()) > PREVIEW_MAX:
+        bad("太大了，不预览")
+    pid = hashlib.sha256(content.encode()).hexdigest()[:32]
+    t = db.now()
+    db.x("DELETE FROM previews WHERE created_at<?", (t - PREVIEW_KEEP,))
+    db.x("INSERT INTO previews(id,content,created_at) VALUES(?,?,?) ON CONFLICT(id) DO UPDATE SET created_at=excluded.created_at",
+         (pid, content, t))
+    return {"id": pid, "url": f"/preview/{pid}"}
+
+
+@api.get("/preview/{pid}")
+async def preview_page(pid: str):
+    r = db.q1("SELECT content FROM previews WHERE id=?", (pid,)) if re.fullmatch(r"[0-9a-f]{32}", pid) else None
+    if not r:
+        return HTMLResponse("<!doctype html><meta charset=utf-8><p style='font:15px sans-serif;color:#888;padding:24px'>"
+                            "这个预览已经过期了。回到对话里，在那段代码上再点一次“预览”。</p>", status_code=404,
+                            headers={"Content-Security-Policy": "default-src 'none'; style-src 'unsafe-inline'; " + PREVIEW_CSP.split("; ", 1)[1]})
+    return HTMLResponse(r["content"], headers={"Content-Security-Policy": PREVIEW_CSP, "Cache-Control": "no-store"})
 
 
 @api.delete("/api/files/{fid}")

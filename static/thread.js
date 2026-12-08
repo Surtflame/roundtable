@@ -1,6 +1,6 @@
 // 对话正文：用户消息、各阶段、回答卡片，以及流式更新。
 import { S, emit, info, prov, shortName, layoutTabs, EFFORT, findTurn } from './state.js';
-import { h, icon, api, toast, menu, copyText, fmtTok, fmtDur, fmtCost, fmtSize, fmtTime } from './util.js';
+import { h, icon, api, toast, menu, dialog, copyText, fmtTok, fmtDur, fmtCost, fmtSize, fmtTime } from './util.js';
 import { renderMarkdown } from './md.js';
 import { synthInstrItem } from './settings.js';
 import { showTurnRules } from './rules.js';
@@ -18,6 +18,8 @@ export function initThread(opt) {
   jump.addEventListener('click', () => toBottom());
   root.addEventListener('load', keep, true);
   root.addEventListener('click', e => {
+    const act = e.target.closest('.code-act');
+    if (act) return codeAction(act);
     const b = e.target.closest('.copy-code');
     if (!b) return;
     const code = b.closest('.code').querySelector('code');
@@ -364,7 +366,7 @@ function paintBody(r) {
   const txt = r.text || '';
   const running = r.status === 'running';
   ref.md.classList.toggle('streaming', running && !!txt);
-  if (txt) ref.md.innerHTML = renderMarkdown(txt);
+  if (txt) { ref.md.innerHTML = renderMarkdown(txt); restoreViews(r.id); }
   else if (running) ref.md.replaceChildren(h('div', { class: 'wait' }, h('i'), h('i'), h('i')));
   else if (r.status === 'skipped') ref.md.replaceChildren(h('p', { class: 'muted', text: '上一步没有可用的内容，这一步跳过了。' }));
   else if ((r.status === 'done' || r.status === 'stopped') && !(r.images || []).length) ref.md.replaceChildren(h('p', { class: 'muted', text: r.status === 'stopped' ? '（还没输出就停止了）' : '（没有输出）' }));
@@ -520,6 +522,95 @@ export function applyTurnState(ev) {
   for (const r of t.responses) paintFoot(t, r);
   keep();
   emit('busy');
+}
+
+// ---------- 代码块：预览 / 下载 ----------
+// 网页（```html）：存一份到服务器，在 /preview/<id> 的沙箱里跑（见 app.py 的 PREVIEW_CSP），弹窗里看或新标签页打开。
+// Markdown、SVG：就地切换成排好版的样子 / 图片。重绘回答（比如状态更新）之后，切过的块保持切过的样子。
+
+const PREVIEW_SANDBOX = 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-forms';
+const EXT = { html: 'html', htm: 'html', xhtml: 'html', markdown: 'md', md: 'md', svg: 'svg', xml: 'xml', python: 'py', py: 'py',
+  javascript: 'js', js: 'js', typescript: 'ts', ts: 'ts', jsx: 'jsx', tsx: 'tsx', json: 'json', css: 'css', sql: 'sql', bash: 'sh',
+  sh: 'sh', shell: 'sh', zsh: 'sh', powershell: 'ps1', yaml: 'yaml', yml: 'yaml', toml: 'toml', ini: 'ini', csv: 'csv', tsv: 'tsv',
+  java: 'java', go: 'go', rust: 'rs', c: 'c', cpp: 'cpp', csharp: 'cs', cs: 'cs', ruby: 'rb', php: 'php', swift: 'swift',
+  kotlin: 'kt', r: 'r', tex: 'tex', latex: 'tex', dockerfile: 'Dockerfile', makefile: 'Makefile' };
+
+const codeOf = box => box.querySelector(':scope > pre code')?.textContent ?? '';
+const topCodes = md => [...md.querySelectorAll('.code')].filter(b => !b.parentElement.closest('.code-view'));
+
+function codeName(box, text) {
+  const kind = box.dataset.kind || '', lang = (box.querySelector(':scope > .code-h > span')?.textContent || '').toLowerCase();
+  let base = '';
+  if (kind === 'html') base = /<title[^>]*>([^<]{1,80})<\/title>/i.exec(text)?.[1] || '';
+  else if (kind === 'markdown') base = /^#{1,3}\s+(.{1,60})$/m.exec(text)?.[1] || '';
+  base = base.replace(/[\\/:*?"<>|\x00-\x1f#*`]+/g, ' ').replace(/\s+/g, ' ').trim().slice(0, 60) || '代码';
+  const ext = kind === 'markdown' ? 'md' : kind || EXT[lang] || 'txt';
+  return /^[A-Z]/.test(ext) ? ext : `${base}.${ext}`;
+}
+
+function saveCode(box) {
+  const text = codeOf(box), kind = box.dataset.kind;
+  const type = kind === 'html' ? 'text/html' : kind === 'svg' ? 'image/svg+xml' : 'text/plain';
+  const url = URL.createObjectURL(new Blob([text], { type: type + ';charset=utf-8' }));
+  const a = h('a', { href: url, download: codeName(box, text) });
+  document.body.append(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 60000);
+}
+
+function setView(box, on) {
+  const pre = box.querySelector(':scope > pre'), btn = box.querySelector(':scope > .code-h [data-act="view"]');
+  let view = box.querySelector(':scope > .code-view');
+  if (on && !view) {
+    const text = codeOf(box);
+    if (box.dataset.kind === 'svg') {
+      // 当图片显示：<img> 里的 SVG 不跑脚本、不加载外部资源
+      view = h('div', { class: 'code-view svg' }, h('img', { src: 'data:image/svg+xml;charset=utf-8,' + encodeURIComponent(text), alt: 'SVG' }));
+    } else {
+      view = h('div', { class: 'code-view md' });
+      view.innerHTML = renderMarkdown(text);
+    }
+    box.append(view);
+  }
+  if (view) view.hidden = !on;
+  if (pre) pre.hidden = on;
+  if (btn) { btn.textContent = on ? '源码' : '预览'; btn.classList.toggle('on', on); }
+}
+
+function restoreViews(rid) {
+  const on = S.ui.get(rid)?.codeViews, ref = refs.get(rid);
+  if (!on?.size || !ref) return;
+  topCodes(ref.md).forEach((b, i) => { if (on.has(i)) setView(b, true); });
+}
+
+async function previewHtml(box) {
+  const text = codeOf(box);
+  let p;
+  try { p = await api('POST', '/api/preview', { html: text }); } catch (e) { return toast(e.message, 'err'); }
+  const title = codeName(box, text).replace(/\.html$/, '');
+  const frame = h('iframe', { class: 'pv-frame', src: p.url, sandbox: PREVIEW_SANDBOX, allow: 'clipboard-write',
+    referrerpolicy: 'no-referrer', title: '网页预览' });
+  dialog(title === '代码' ? '网页预览' : title, frame, { cls: 'preview', buttons: [
+    { text: '新标签页打开', fn: () => { window.open(p.url, '_blank', 'noopener'); return false; } },
+    { text: '下载', fn: () => { saveCode(box); return false; } },
+    { text: '关闭', kind: 'primary' },
+  ] });
+}
+
+function codeAction(btn) {
+  const box = btn.closest('.code');
+  if (!box) return;
+  if (btn.dataset.act === 'save') return saveCode(box);
+  if (box.dataset.kind === 'html') return previewHtml(box);
+  const view = box.querySelector(':scope > .code-view');
+  const on = !view || view.hidden;
+  setView(box, on);
+  const card = box.closest('[data-rid]'), ref = card && refs.get(card.dataset.rid);
+  if (ref && !box.parentElement.closest('.code-view')) {
+    const set = (uiOf(card.dataset.rid).codeViews ||= new Set()), i = topCodes(ref.md).indexOf(box);
+    if (on) set.add(i); else set.delete(i);
+  }
 }
 
 // ---------- 看大图 ----------

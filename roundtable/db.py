@@ -97,6 +97,8 @@ CREATE TABLE IF NOT EXISTS oidc_pending(
   verifier TEXT NOT NULL,
   created_at REAL NOT NULL
 );
+-- 回答里网页代码块的“预览”：点预览时把那段 HTML 存一份，/preview/<id> 在沙箱里显示（见 app.py）。id 是内容的哈希，放一个月自动清掉
+CREATE TABLE IF NOT EXISTS previews(id TEXT PRIMARY KEY, content TEXT NOT NULL, created_at REAL NOT NULL);
 CREATE TABLE IF NOT EXISTS rule_templates(
   id TEXT PRIMARY KEY,
   name TEXT NOT NULL,

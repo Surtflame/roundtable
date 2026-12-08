@@ -1,6 +1,6 @@
 // 侧边栏的“文件”：看目录、上传下载、看和改文本文件、新建、改名、删除。
 import { S, localGet, localSet } from './state.js';
-import { h, icon, api, toast, menu, dialog, confirmDialog, promptDialog, fmtSize, fmtTime, shortPath, baseName } from './util.js';
+import { h, icon, api, toast, menu, dialog, confirmDialog, promptDialog, copyText, fmtSize, fmtTime, shortPath, baseName } from './util.js';
 import { newMenu } from './tabs.js';
 
 let root, pathEl, listEl, upInput, cur = null, data = null, hidden = false, loaded = false;
@@ -137,7 +137,11 @@ async function newFile() {
   try { await api('PUT', '/api/fs/write', { path: join(cur, n), text: '', create: true }); await go(cur); openFile(join(cur, n)); } catch (e) { toast(e.message, 'err'); }
 }
 
-// 打开一个文件：文本可以改，图片直接看，别的只给下载
+// 打开一个文件：网页和 Markdown 先看效果（可以切到源文件改），文本可以改，图片直接看，别的只给下载
+const PAGE = /\.(html?|xhtml)$/i, MARKDOWN = /\.(md|markdown|mdown|mkd)$/i;
+const dirOf = p => p.slice(0, p.lastIndexOf('/')) || '/';
+const viewUrl = full => `/api/fs/view?path=${encodeURIComponent(full)}`;
+
 async function openFile(full) {
   let f;
   try { f = await api('GET', `/api/fs/read?path=${encodeURIComponent(full)}`); } catch (e) { return toast(e.message, 'err'); }
@@ -146,10 +150,24 @@ async function openFile(full) {
     return dialog(baseName(full), h('div', { class: 'fv' }, head, h('img', { class: 'fv-img', src: `/api/fs/download?path=${encodeURIComponent(full)}&inline=1`, alt: '' })),
       { cls: 'wide', buttons: [{ text: '下载', fn: () => { download(full); return false; } }, { text: '关闭' }] });
   }
+  if (PAGE.test(full)) return openPage(full, f, head, 'html');
+  if (MARKDOWN.test(full) && f.kind === 'text') return openPage(full, f, head, 'md');
   if (f.kind !== 'text') {
     return dialog(baseName(full), h('div', { class: 'fv' }, head, h('p', { class: 'dlg-msg', text: f.kind === 'big' ? '这个文件太大，不在网页里打开。可以下载，或者去终端里看。' : '这不是文本文件（或者不是 UTF-8 编码），不在网页里显示。' })),
       { buttons: [{ text: '关闭' }, { text: '下载', kind: 'primary', fn: () => download(full) }] });
   }
+  const ed = editor(full, f);
+  const d = dialog(baseName(full), h('div', { class: 'fv' }, h('div', { class: 'fv-bar' }, head, ed.state), ed.ta), { cls: 'wide tall', esc: false, buttons: [
+    { text: '下载', fn: () => { download(full); return false; } },
+    { text: '关闭', fn: ed.canClose },
+    f.protected ? null : { text: '保存', kind: 'primary', fn: ed.save },
+  ].filter(Boolean) });
+  setTimeout(() => ed.ta.focus(), 30);
+  return d;
+}
+
+// 文本编辑框：Ctrl/⌘+S 保存、Tab 输入制表符、保存时检查文件有没有被别的程序改过
+function editor(full, f, onSaved) {
   const ta = h('textarea', { class: 'input fv-text mono', spellcheck: 'false', wrap: 'off', readonly: f.protected || null });
   ta.value = f.text;
   let mtime = f.mtime, dirty = false;
@@ -159,6 +177,7 @@ async function openFile(full) {
     try {
       const r = await api('PUT', '/api/fs/write', { path: full, text: ta.value, mtime });
       mtime = r.mtime; dirty = false; state.textContent = '已保存'; toast('已保存');
+      onSaved?.();
     } catch (e) { toast(e.message, 'err'); }
     return false;
   };
@@ -166,11 +185,127 @@ async function openFile(full) {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') { e.preventDefault(); save(); }
     if (e.key === 'Tab' && !e.ctrlKey && !e.metaKey && !e.altKey) { e.preventDefault(); ta.setRangeText('\t', ta.selectionStart, ta.selectionEnd, 'end'); dirty = true; }
   });
-  const d = dialog(baseName(full), h('div', { class: 'fv' }, h('div', { class: 'fv-bar' }, head, state), ta), { cls: 'wide tall', esc: false, buttons: [
-    { text: '下载', fn: () => { download(full); return false; } },
-    { text: '关闭', fn: async () => !dirty || await confirmDialog('不保存就关掉？', '改动还没保存。', '不保存', true) },
-    f.protected ? null : { text: '保存', kind: 'primary', fn: save },
-  ].filter(Boolean) });
-  setTimeout(() => ta.focus(), 30);
+  const canClose = async () => !dirty || await confirmDialog('不保存就关掉？', '改动还没保存。', '不保存', true);
+  return { ta, state, save, canClose, dirty: () => dirty };
+}
+
+// 网页（在沙箱里跑，见 term/app.py 的 PREVIEW_CSP）和 Markdown（就地排版）：默认看效果，可以切到源文件改
+function openPage(full, f, head, kind) {
+  const ed = f.kind === 'text' ? editor(full, f, () => { if (mode === 'view') show('view'); }) : null;
+  const pane = h('div', { class: 'fv-pane' });
+  let mode = 'view', view = null;
+  const seg = ed ? h('div', { class: 'fv-seg', role: 'tablist' },
+    h('button', { type: 'button', class: 'on', text: kind === 'html' ? '网页' : '排版', onclick: () => show('view') }),
+    h('button', { type: 'button', text: '源文件', onclick: () => show('src') })) : null;
+  const note = h('span', { class: 'fv-state' });
+  async function show(m) {
+    mode = m;
+    seg?.querySelectorAll('button').forEach((b, i) => b.classList.toggle('on', (i === 0) === (m === 'view')));
+    if (m === 'src') { note.textContent = ''; pane.replaceChildren(ed.ta); setTimeout(() => ed.ta.focus(), 30); return; }
+    note.textContent = kind === 'html' && ed?.dirty() ? '网页显示的是保存过的版本' : '';
+    if (kind === 'html') {
+      view = h('iframe', { class: 'fv-frame', src: viewUrl(full) + '&t=' + Date.now(), title: '网页预览', referrerpolicy: 'no-referrer',
+        sandbox: 'allow-scripts allow-popups allow-popups-to-escape-sandbox allow-modals allow-downloads allow-forms', allow: 'clipboard-write' });
+      return pane.replaceChildren(view);
+    }
+    pane.replaceChildren(h('div', { class: 'fv-md-wait', text: '排版中…' }));
+    try {
+      const { renderMarkdown } = await mdLib();
+      view = h('div', { class: 'md fv-md' });
+      view.innerHTML = renderMarkdown(ed ? ed.ta.value : f.text, { img: localImg(dirOf(full)) });
+      for (const sp of view.querySelectorAll('span.md-img')) {
+        if (sp.dataset.src?.startsWith('/api/fs/download?')) sp.replaceWith(h('img', { class: 'md-img-el', src: sp.dataset.src, alt: sp.dataset.alt || '', loading: 'lazy' }));
+      }
+      if (mode === 'view') pane.replaceChildren(view);
+    } catch (e) { pane.replaceChildren(h('p', { class: 'dlg-msg', text: '排版没成功：' + e.message })); }
+  }
+  pane.addEventListener('click', e => {           // 排版里代码块的“复制”
+    const b = e.target.closest('.copy-code');
+    if (!b) return;
+    copyText(b.closest('.code').querySelector('pre code')?.textContent || '').then(ok => {
+      b.textContent = ok ? '已复制' : '复制失败';
+      setTimeout(() => { b.textContent = '复制'; }, 1200);
+    });
+  });
+  const copyBody = async () => {
+    let text;
+    if (mode === 'src') text = ed.ta.value;
+    else if (kind === 'md' && view) {             // 代码块顶上那一行（语言名、复制按钮）不算正文
+      const bars = [...view.querySelectorAll('.code-h')];
+      bars.forEach(x => { x.style.display = 'none'; });
+      text = view.innerText;
+      bars.forEach(x => { x.style.display = ''; });
+    }
+    else text = htmlText(ed ? ed.ta.value : '');
+    const ok = !!text && await copyText(text);
+    toast(ok ? (mode === 'src' ? '已复制源文件' : '已复制正文') : (text ? '复制失败' : '没有可复制的文字'), ok ? '' : 'err');
+    return false;
+  };
+  const extra = kind === 'html' && f.kind !== 'text'
+    ? h('div', { class: 'fv-head', text: f.kind === 'big' ? '文件较大，只能看网页，不能在这里改。' : '不是 UTF-8 编码，只能看网页，不能在这里改。' }) : null;
+  const d = dialog(baseName(full), h('div', { class: 'fv fv-page' }, h('div', { class: 'fv-bar' }, head, h('div', { class: 'fv-tools' }, note, ed?.state, seg)), extra, pane), {
+    cls: 'wide tall page', esc: !ed, buttons: [
+      kind === 'html' ? { text: '新标签页打开', fn: () => { window.open(viewUrl(full), '_blank', 'noopener'); return false; } } : null,
+      ed || kind === 'md' ? { text: '复制正文', fn: copyBody } : null,
+      { text: '下载', fn: () => { download(full); return false; } },
+      { text: '关闭', fn: () => ed ? ed.canClose() : true },
+      ed && !f.protected ? { text: '保存', kind: 'primary', fn: ed.save } : null,
+    ].filter(Boolean) });
+  show('view');
   return d;
+}
+
+// 对话那边的 Markdown 排版（md.js 和它依赖的几个库），第一次用到时才载入
+let mdPromise = null;
+function mdLib() {
+  const load = (tag, attrs) => new Promise((ok, no) => {
+    const el = h(tag, attrs);
+    el.onload = ok;
+    el.onerror = () => no(new Error('载入失败 ' + (attrs.src || attrs.href)));
+    document.head.append(el);
+  });
+  mdPromise ||= (async () => {
+    const V = '/static/chat/vendor/';
+    await Promise.all([load('link', { rel: 'stylesheet', href: '/static/chat/md.css' }), load('link', { rel: 'stylesheet', href: V + 'katex.min.css' }),
+      load('link', { rel: 'stylesheet', href: V + (document.documentElement.dataset.theme === 'dark' ? 'hljs-dark.css' : 'hljs-light.css') })]);
+    for (const js of ['markdown-it.min.js', 'katex.min.js', 'texmath.js', 'highlight.min.js', 'purify.min.js']) await load('script', { src: V + js });
+    return import('/static/chat/md.js');
+  })().catch(e => { mdPromise = null; throw e; });
+  return mdPromise;
+}
+
+// .md 里的图片：相对路径按 .md 所在的目录算，从本站的下载接口取（只认图片）；http 外链不加载，照常显示成链接
+function localImg(dir) {
+  return src => {
+    if (!src || (/^[a-z][a-z0-9+.-]*:/i.test(src) && !/^file:/i.test(src))) return null;
+    let p = src.replace(/^file:\/\//i, '').split(/[?#]/)[0];
+    try { p = decodeURIComponent(p); } catch { /* 原样用 */ }
+    if (!p) return null;
+    const parts = [];
+    for (const seg of (p.startsWith('/') ? p : dir + '/' + p).split('/')) {
+      if (!seg || seg === '.') continue;
+      if (seg === '..') parts.pop(); else parts.push(seg);
+    }
+    return `/api/fs/download?path=${encodeURIComponent('/' + parts.join('/'))}&inline=1`;
+  };
+}
+
+// 网页 → 纯文本（复制正文用）。DOMParser 解析出来的文档是“死”的：不跑脚本、不加载图片
+function htmlText(src) {
+  const doc = new DOMParser().parseFromString(src, 'text/html');
+  doc.querySelectorAll('script, style, noscript, template, button, svg, canvas').forEach(n => n.remove());
+  const BLOCK = /^(P|DIV|SECTION|ARTICLE|HEADER|FOOTER|MAIN|ASIDE|NAV|H[1-6]|LI|UL|OL|DL|DT|DD|TR|TABLE|BLOCKQUOTE|HR|FIGURE|FIGCAPTION|DETAILS|SUMMARY)$/;
+  const out = [];
+  const walk = node => {
+    for (const c of node.childNodes) {
+      if (c.nodeType === 3) out.push(c.nodeValue.replace(/\s+/g, ' '));
+      else if (c.nodeType !== 1) continue;
+      else if (c.tagName === 'BR') out.push('\n');
+      else if (c.tagName === 'PRE') out.push('\n', c.textContent, '\n');
+      else if (/^T[DH]$/.test(c.tagName)) { walk(c); out.push('\t'); }
+      else { const b = BLOCK.test(c.tagName); if (b) out.push('\n'); walk(c); if (b) out.push('\n'); }
+    }
+  };
+  if (doc.body) walk(doc.body);
+  return out.join('').replace(/[ \t]+\n/g, '\n').replace(/\n[ \t]+/g, '\n').replace(/\n{3,}/g, '\n\n').trim();
 }

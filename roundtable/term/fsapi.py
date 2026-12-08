@@ -1,8 +1,10 @@
 """文件管理：看目录、看和改文本、上传、下载、新建、改名、删除。
 
 以运行服务的那个用户的权限做事，不走 sudo。config.FS_PROTECTED 下面不许改不许删。
-网页预览只给图片；别的一律当附件下载，绝不在本站的域名下把文件内容当网页渲染。
+网页里能直接看的：图片（下载接口 inline=1）、网页文件（view_info，在沙箱里跑，见 app.py 的 PREVIEW_CSP）、
+Markdown（浏览器拿文本自己排版，不跑里面的 HTML）。别的一律当附件下载。
 """
+import codecs
 import os
 import shutil
 import stat
@@ -10,7 +12,11 @@ import tempfile
 
 from . import config
 
-IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp"}
+# SVG 也算图片：下载接口给它的响应头是 sandbox + default-src 'none'，就算在新标签页里单独打开，里面的脚本也跑不了
+IMAGE_TYPES = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg", ".gif": "image/gif", ".webp": "image/webp",
+               ".svg": "image/svg+xml", ".avif": "image/avif", ".bmp": "image/bmp", ".ico": "image/x-icon"}
+PAGE_TYPES = {".html", ".htm", ".xhtml"}
+MAX_VIEW = 50 * 1024 * 1024
 
 
 class FsError(Exception):
@@ -200,6 +206,26 @@ def download_info(path: str) -> tuple[str, str, bool]:
     if ext in IMAGE_TYPES:
         return path, IMAGE_TYPES[ext], True
     return path, "application/octet-stream", False
+
+
+def view_info(path: str) -> tuple[str, str]:
+    """网页文件拿去预览 → (路径, Content-Type)。是 UTF-8 的就明说；不是的不写编码，让浏览器按文件里的 <meta charset> 认。"""
+    path = norm(path)
+    if os.path.splitext(path)[1].lower() not in PAGE_TYPES:
+        raise FsError("只有网页文件（.html）能这样打开")
+    if not os.path.isfile(path):
+        raise FsError("文件不存在", 404)
+    if not os.access(path, os.R_OK):
+        raise FsError("没有权限读这个文件", 403)
+    if os.path.getsize(path) > MAX_VIEW:
+        raise FsError("这个网页文件太大，不在网页里打开。可以下载。")
+    with open(path, "rb") as f:
+        head = f.read(256 * 1024)
+    try:
+        codecs.getincrementaldecoder("utf-8")().decode(head, final=False)
+        return path, "text/html; charset=utf-8"
+    except UnicodeDecodeError:
+        return path, "text/html"
 
 
 def roots() -> list[dict]:

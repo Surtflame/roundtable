@@ -3,7 +3,7 @@ const esc = s => s.replace(/[&<>"']/g, c => ({ '&': '&amp;', '<': '&lt;', '>': '
 
 const md = window.markdownit({ html: false, linkify: true, breaks: false });
 md.linkify.set({ fuzzyLink: false, fuzzyEmail: false });
-md.use(window.texmath, {
+if (window.texmath && window.katex) md.use(window.texmath, {
   engine: window.katex, delimiters: ['dollars', 'brackets'],
   katexOptions: { throwOnError: false, strict: false, trust: false, maxExpand: 2000 },
 });
@@ -33,17 +33,30 @@ const CJK = /[⺀-鿿가-힯豈-﫿︰-﹏＀-￯]/;
   };
 }
 
+// 代码块能“看效果”的三种：整页网页（在隔离的沙箱里跑，见 thread.js）、Markdown（就地排版）、SVG（当图片显示）
+export function codeKind(lang, text) {
+  lang = (lang || '').toLowerCase();
+  const head = (text || '').slice(0, 400).replace(/^\uFEFF/, '').trimStart();
+  if (lang === 'svg' || (['', 'xml', 'html', 'htm'].includes(lang) && /^(<\?xml[^>]*>\s*)?<svg[\s>]/i.test(head))) return 'svg';
+  if (['html', 'htm', 'xhtml'].includes(lang) || (['', 'xml', 'text'].includes(lang) && /^(<!doctype html|<html[\s>])/i.test(head))) return 'html';
+  if (['markdown', 'md'].includes(lang)) return 'markdown';
+  return '';
+}
+
 md.renderer.rules.fence = (tokens, idx) => {
   const t = tokens[idx];
   const lang = (t.info || '').trim().split(/\s+/)[0] || '';
   let body;
   try {
-    body = lang && window.hljs.getLanguage(lang)
+    body = lang && window.hljs?.getLanguage(lang)
       ? window.hljs.highlight(t.content, { language: lang, ignoreIllegals: true }).value
       : esc(t.content);
   } catch { body = esc(t.content); }
-  return `<div class="code"><div class="code-h"><span>${esc(lang || 'text')}</span>` +
-    `<button type="button" class="copy-code">复制</button></div><pre><code class="hljs">${body}</code></pre></div>`;
+  const kind = codeKind(lang, t.content);
+  return `<div class="code"${kind ? ` data-kind="${kind}"` : ''}><div class="code-h"><span>${esc(lang || 'text')}</span><span class="code-acts">` +
+    (kind ? `<button type="button" class="code-act" data-act="view">预览</button>` : '') +
+    `<button type="button" class="code-act" data-act="save">下载</button>` +
+    `<button type="button" class="copy-code">复制</button></span></div><pre><code class="hljs">${body}</code></pre></div>`;
 };
 md.renderer.rules.code_block = (tokens, idx) =>
   `<div class="code"><pre><code class="hljs">${esc(tokens[idx].content)}</code></pre></div>`;
@@ -54,9 +67,12 @@ md.renderer.rules.link_open = (tokens, idx, opts, env, self) => {
   tokens[idx].attrSet('rel', 'noopener noreferrer nofollow');
   return linkOpen(tokens, idx, opts, env, self);
 };
-md.renderer.rules.image = (tokens, idx) => {
+md.renderer.rules.image = (tokens, idx, opts, env) => {
   const src = tokens[idx].attrGet('src') || '';
   const alt = tokens[idx].content || '图片';
+  // 调用方给了 env.img（比如终端里看本机的 .md）：它认得的地址先放个占位，净化之后由调用方换成真的 <img>
+  const own = env?.img?.(src);
+  if (own) return `<span class="md-img" data-src="${esc(own)}" data-alt="${esc(alt)}"></span>`;
   if (!/^https?:\/\//i.test(src)) return `<span class="img-stub">[${esc(alt)}]</span>`;
   return `<a class="img-link" href="${esc(src)}" target="_blank" rel="noopener noreferrer nofollow">🖼 ${esc(alt)}</a>`;
 };
@@ -69,9 +85,10 @@ const PURIFY = {
   FORBID_ATTR: ['id', 'name'],
 };
 
-export function renderMarkdown(src) {
+// opts.img(src) → 这张图该从哪儿取（只该返回本站自己的地址），不认得就返回空、照常显示成链接
+export function renderMarkdown(src, opts = {}) {
   let html;
-  try { html = md.render(src || ''); } catch (e) { html = `<pre>${esc(src || '')}</pre>`; }
+  try { html = md.render(src || '', { img: opts.img }); } catch (e) { html = `<pre>${esc(src || '')}</pre>`; }
   return window.DOMPurify.sanitize(html, PURIFY);
 }
 

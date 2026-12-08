@@ -231,35 +231,7 @@ body.is-new .thread { display: flex; flex-direction: column; justify-content: ce
 .act-btn:hover { color: var(--text); border-color: var(--border-strong); }
 .act-btn .ic svg { width: 15px; height: 15px; }
 
-/* ---------- Markdown ---------- */
-.md { overflow-wrap: anywhere; line-height: 1.68; min-width: 0; }
-.md > :first-child { margin-top: 0; }
-.md > :last-child { margin-bottom: 0; }
-.md p { margin: .7em 0; }
-.md h1, .md h2, .md h3, .md h4, .md h5, .md h6 { margin: 1.3em 0 .5em; line-height: 1.35; font-weight: 650; }
-.md h1 { font-size: 1.4em; } .md h2 { font-size: 1.24em; } .md h3 { font-size: 1.1em; } .md h4, .md h5, .md h6 { font-size: 1em; }
-.md ul, .md ol { margin: .6em 0; padding-left: 1.5em; }
-.md li { margin: .25em 0; }
-.md li > p { margin: .3em 0; }
-.md blockquote { margin: .8em 0; padding: 2px 14px; border-left: 3px solid var(--border-strong); color: var(--muted); }
-.md hr { border: 0; border-top: 1px solid var(--border); margin: 1.4em 0; }
-.md a { text-decoration: none; }
-.md a:hover { text-decoration: underline; }
-.md img { max-width: 100%; }
-.md code { font: .88em var(--mono); background: var(--code-bg); padding: .15em .38em; border-radius: 5px; border: 1px solid var(--border); }
-.md .code { margin: .9em 0; border: 1px solid var(--border); border-radius: 10px; overflow: hidden; background: var(--code-bg); }
-.md .code-h { display: flex; align-items: center; justify-content: space-between; padding: 4px 6px 4px 12px; font-size: 12px; color: var(--muted); border-bottom: 1px solid var(--border); }
-.copy-code { font-size: 12px; color: var(--muted); padding: 2px 8px; border-radius: 6px; }
-.copy-code:hover { background: var(--hover); color: var(--text); }
-.md pre { margin: 0; overflow-x: auto; }
-.md pre code, .md pre code.hljs { display: block; padding: 12px 14px; background: none; border: 0; font: 13px/1.55 var(--mono); border-radius: 0; white-space: pre; overflow-wrap: normal; }
-.table-wrap { overflow-x: auto; margin: .9em 0; }
-.md table { border-collapse: collapse; font-size: .94em; min-width: 50%; }
-.md th, .md td { border: 1px solid var(--border); padding: 6px 10px; text-align: left; vertical-align: top; }
-.md th { background: var(--surface-2); font-weight: 600; white-space: nowrap; }
-.md .katex-display { overflow-x: auto; overflow-y: hidden; padding: 4px 0; }
-.img-link { white-space: nowrap; }
-.img-stub { color: var(--faint); }
+/* ---------- Markdown：样式在 md.css（终端里看 .md 文件也用它） ---------- */
 .md.streaming > :last-child::after { content: ""; display: inline-block; width: 7px; height: 1em; margin-left: 3px; vertical-align: -2px; background: var(--muted); border-radius: 2px; animation: blink 1s steps(2) infinite; }
 .md.streaming > .code:last-child::after, .md.streaming > .table-wrap:last-child::after { display: none; }
 @keyframes blink { 50% { opacity: 0; } }
@@ -359,6 +331,10 @@ body.is-new .thread { display: flex; flex-direction: column; justify-content: ce
 @keyframes fade { from { opacity: 0; } }
 .dlg { background: var(--surface); border-radius: 16px; box-shadow: var(--shadow); width: min(440px, 100%); max-height: min(86dvh, 900px); display: flex; flex-direction: column; border: 1px solid var(--border); }
 .dlg.wide { width: min(660px, 100%); }
+/* 网页预览：弹窗尽量大；手机上铺满 */
+.dlg.preview { width: min(1200px, 100%); height: min(92dvh, 1400px); max-height: none; }
+.dlg.preview .dlg-b { flex: 1; display: flex; padding: 4px 12px 10px; overflow: hidden; }
+.pv-frame { flex: 1; width: 100%; min-height: 0; border: 1px solid var(--border); border-radius: 10px; background: #fff; }
 .dlg-h { display: flex; align-items: center; justify-content: space-between; padding: 12px 12px 6px 20px; flex: none; }
 .dlg-h h2 { font-size: 17px; margin: 0; font-weight: 650; }
 .dlg-b { padding: 6px 20px 16px; overflow-y: auto; min-height: 0; }
@@ -510,6 +486,8 @@ body.is-new .thread { display: flex; flex-direction: column; justify-content: ce
   .meter { margin-left: 0; }
   .dlg-back { padding: 10px; align-items: flex-end; }
   .dlg { max-height: 88dvh; }
+  .dlg.preview { height: calc(100dvh - 20px); border-radius: 14px; }
+  .dlg.preview .dlg-b { padding: 2px 6px 6px; }
   .lightbox { align-items: center; }
   #toasts { bottom: 130px; }
 }
