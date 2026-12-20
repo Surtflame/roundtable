@@ -49,6 +49,13 @@ function usageBox(u) {
   } else if (bk.claude && bk.claude.ok) kids.push(line('Claude 额度', '—', '用订阅登录的 Claude 发过一条之后这里才有读数'));
   const st = (name, b, extra) => kids.push(line(name, !b ? '—' : b.ok ? `可用${b.version ? ' · ' + b.version : ''}` : '未启用', !b ? '' : b.ok ? extra : b.why));
   st('Claude Code', bk.claude, '');
+  const lg = bk.claude && bk.claude.ok && bk.claude.login;
+  if (lg) {
+    kids.push(h('div', { class: 'use-line' }, h('span', { class: 'use-name', text: 'Claude 登录' }),
+      h('span', { class: 'use-val', text: lg.logged_in ? '已登录' : lg.logged_in === false ? '没登录' : '—' }),
+      h('span', { class: 'use-note' }, lg.logged_in && lg.email ? `${lg.email}，` : lg.logged_in == null ? '没问出来，' : '',
+        h('a', { href: '/claude-login', target: '_blank', rel: 'noopener' }, lg.logged_in ? '换账号' : '在网页上登录'))));
+  }
   st('Codex', bk.codex, bk.codex && bk.codex.ok ? [bk.codex.logged_in ? '' : '看起来还没登录（在服务器上运行 codex login）',
     bk.codex.sandbox === 'bwrap' ? '在 bubblewrap 沙箱里运行' : '没有沙箱', bk.codex.note].filter(Boolean).join('；') : '');
   if (bk.codebuddy && bk.codebuddy.found) {

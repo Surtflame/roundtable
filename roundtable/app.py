@@ -23,7 +23,7 @@ from fastapi.responses import (FileResponse, HTMLResponse, JSONResponse, PlainTe
                                StreamingResponse)
 from starlette.datastructures import Headers, MutableHeaders
 
-from . import auth, backends, config, db, engine, files, imgproxy, mcp, models, rules, sandbox
+from . import auth, backends, claude_login, config, db, engine, files, imgproxy, mcp, models, rules, sandbox
 
 BOOT = db.new_id()
 # 配了网页终端（另一个进程、另一个来源）的话：只许它把本站嵌进 iframe（frame-ancestors），本站也只嵌它（frame-src）——
@@ -159,6 +159,7 @@ async def lifespan(_app):
     for t in list(engine.RESP_TASKS.values()):
         t.cancel()
     await asyncio.sleep(0.3)
+    claude_login.shutdown()
     await mcp.stop_gateway()
 
 
@@ -466,11 +467,51 @@ async def usage():
                 "SUM(COALESCE(json_extract(usage,'$.in'),0)) AS tin, SUM(COALESCE(json_extract(usage,'$.out'),0)) AS tout "
                 "FROM responses WHERE started_at>? AND status IN ('done','stopped','error') GROUP BY model, actual "
                 "ORDER BY n DESC", (since,))
-    return {"openrouter": _usage_cache["or"], "backends": backends.status(),
+    st = backends.status()
+    if st["claude"]["ok"]:
+        await claude_login.refresh_status(max_age=60)
+        st["claude"]["login"] = claude_login.cached_status()        # logged_in：None = 问不出来
+    return {"openrouter": _usage_cache["or"], "backends": st,
             "claude_rate_limit": backends.STATE.get("claude_rate_limit"),
             "by_model": [{"model": r["model"], "label": models.label_sync(r["model"], r["actual"] or ""), "n": r["n"],
                           "cost": r["cost"], "cost_est": r["cost_est"], "in": r["tin"], "out": r["tout"]}
                          for r in rows]}
+
+
+# ---------- 服务器上 Claude Code 的登录（网页上登，见 claude_login.py） ----------
+
+@api.get("/claude-login")
+async def claude_login_page():
+    return HTMLResponse(_page("claude-login.html"), headers={"Cache-Control": "no-store"})
+
+
+@api.get("/api/claude/login")
+async def claude_login_state():
+    return await claude_login.state()
+
+
+@api.post("/api/claude/login/start")
+async def claude_login_start(request: Request):
+    d = await body_json(request)
+    try:
+        return await claude_login.start(fresh=bool(d.get("fresh")))
+    except claude_login.LoginError as e:
+        bad(str(e))
+
+
+@api.post("/api/claude/login/code")
+async def claude_login_code(request: Request):
+    d = await body_json(request)
+    try:
+        return await claude_login.submit(str(d.get("code") or ""))
+    except claude_login.LoginError as e:
+        bad(str(e))
+
+
+@api.post("/api/claude/login/cancel")
+async def claude_login_cancel():
+    await claude_login.cancel()
+    return {"ok": True}
 
 
 # ---------- 对话 ----------
